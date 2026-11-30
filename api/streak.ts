@@ -19,6 +19,7 @@ import {
 	renderCacheKey,
 	STALE_SERVE_SECONDS,
 	setCachedRender,
+	shouldRefreshRender,
 	withDeadline,
 } from "../lib/render-cache.js";
 
@@ -512,7 +513,11 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
 
 		// Fresh cached render: answer without touching GitHub at all.
 		const cached = await getCachedRender("streak", cacheKey);
-		if (cached && Date.now() < cached.freshUntilMs) {
+		if (
+			cached &&
+			!shouldRefreshRender(url, cached) &&
+			Date.now() < cached.freshUntilMs
+		) {
 			diag.timing = { totalMs: Date.now() - t0 };
 			diag.cache = {
 				...(diag.cache as Record<string, unknown>),

@@ -112,4 +112,26 @@ describe("fetchCard retries", () => {
 		expect(Date.now() - started).toBeGreaterThanOrEqual(20);
 		expect(result.attempts).toBe(2);
 	});
+
+	it("retries a stale refresh but accepts a fresh cache hit", async () => {
+		const calls = mockFetch([
+			response(HEALTHY_SVG, "stale"),
+			response(HEALTHY_SVG, "hit"),
+		]);
+		const result = await fetchCard(`${CARD_URL}&_refresh=1`, 5000, 1, 0, true);
+		expect(calls).toHaveLength(2);
+		expect(new URL(calls[1] as string).searchParams.get("_refresh")).toBe("1");
+		expect(result.history[0]?.problems).toContain(
+			"refresh did not produce a new card (stale)",
+		);
+		expect(result.problems).toEqual([]);
+	});
+
+	it("does not mistake a stale but valid SVG for a successful warm", async () => {
+		mockFetch([response(HEALTHY_SVG, "stale")]);
+		const result = await fetchCard(`${CARD_URL}&_refresh=1`, 5000, 0, 0, true);
+		expect(result.problems).toContain(
+			"refresh did not produce a new card (stale)",
+		);
+	});
 });

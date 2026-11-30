@@ -24,8 +24,10 @@ import {
 import {
 	getCachedRender,
 	markCacheStatus,
+	remainingRenderBudget,
 	renderCacheKey,
 	renderWithFallback,
+	shouldRefreshRender,
 	ttlForOutcome,
 } from "../lib/render-cache.js";
 import {
@@ -210,6 +212,8 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
 			cacheKey,
 			freshSeconds: cacheSeconds,
 			cached,
+			refresh: shouldRefreshRender(url, cached),
+			deadlineMs: remainingRenderBudget(t0, Boolean(cached)),
 			produce: async () => {
 				const { Generator } = coreMod as { Generator: any };
 				// Both arguments used to be placeholders: `null` disabled the

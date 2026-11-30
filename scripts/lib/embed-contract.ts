@@ -283,6 +283,7 @@ export async function fetchCard(
 	budgetMs: number,
 	retries = 0,
 	retryDelayMs = 0,
+	requireFreshRender = false,
 ): Promise<CardResult> {
 	const history: CardAttempt[] = [];
 	let result: CardResult = {
@@ -330,6 +331,12 @@ export async function fetchCard(
 				ms,
 				budgetMs,
 			});
+			if (
+				requireFreshRender &&
+				(cacheStatus === "stale" || cacheStatus === "fallback")
+			) {
+				problems.push(`refresh did not produce a new card (${cacheStatus})`);
+			}
 		} catch (error) {
 			problems = [`fetch failed: ${String(error)}`];
 		}
