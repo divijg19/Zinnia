@@ -26,6 +26,7 @@ import {
 	renderCacheKey,
 	renderWithFallback,
 	STALE_SERVE_SECONDS,
+	shouldRefreshRender,
 	ttlForOutcome,
 } from "./render-cache.js";
 import { hasAnyPatEnv, seedServicePat, withPatEnv } from "./tokens.js";
@@ -122,7 +123,9 @@ export function createCardHandler(
 					// validation failure. The stale TTL is short, so the mistake is
 					// re-checked constantly rather than papered over.
 					if (cached && !debug) {
-						const fresh = Date.now() < cached.freshUntilMs;
+						const fresh =
+							Date.now() < cached.freshUntilMs &&
+							!shouldRefreshRender(url, cached);
 						diag.cache = {
 							...(diag.cache as Record<string, unknown>),
 							status: fresh ? "hit" : "stale",
@@ -163,6 +166,7 @@ export function createCardHandler(
 					freshSeconds: cacheSeconds,
 					// Read once above, to survive a missing PAT; reused here.
 					cached,
+					refresh: shouldRefreshRender(url, cached),
 					// The budget bounds the whole response, so the time already
 					// spent - the cache lookup, the PAT bootstrap - counts
 					// against it.

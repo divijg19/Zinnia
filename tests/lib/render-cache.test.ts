@@ -17,7 +17,9 @@ import {
 	renderWithFallback,
 	STALE_SERVE_SECONDS,
 	setCachedRender,
+	shouldRefreshRender,
 	ttlForOutcome,
+	withDeadline,
 } from "../../lib/render-cache.js";
 
 const KV_URL = "https://upstash.test";
@@ -137,6 +139,22 @@ describe("renderCacheKey", () => {
 	});
 });
 
+describe("refresh hint", () => {
+	it("only refreshes an existing card after five hours", () => {
+		const url = new URL("https://x/api/stats?username=alice&_refresh=1");
+		const entry = (ageMs: number) => ({
+			svg: "<svg/>",
+			storedAtMs: Date.now() - ageMs,
+			freshUntilMs: Date.now() + 60_000,
+		});
+		expect(shouldRefreshRender(url, null)).toBe(false);
+		expect(shouldRefreshRender(url, entry(60_000))).toBe(false);
+		expect(shouldRefreshRender(url, entry(6 * 60 * 60_000))).toBe(true);
+		url.searchParams.delete("_refresh");
+		expect(shouldRefreshRender(url, entry(6 * 60 * 60_000))).toBe(false);
+	});
+});
+
 describe("renderBudgetMs", () => {
 	afterEach(() => {
 		delete process.env.RENDER_DEADLINE_MS;
@@ -181,6 +199,17 @@ describe("renderBudgetMs", () => {
 	it("gives a request that already overran its budget no time at all", () => {
 		expect(remainingRenderBudget(Date.now() - 60_000, true)).toBe(0);
 		expect(remainingRenderBudget(Date.now() - 60_000, false)).toBe(0);
+	});
+
+	it("rejects an exhausted deadline instead of waiting without a limit", async () => {
+		const deadline = withDeadline(new Promise<never>(() => {}), 0);
+		try {
+			await expect(deadline.settled).rejects.toThrow(
+				"render deadline exceeded after 0ms",
+			);
+		} finally {
+			deadline.dispose();
+		}
 	});
 
 	it("is overridable per deployment and ignores garbage values", () => {
@@ -236,6 +265,38 @@ describe("renderWithFallback", () => {
 		expect(out.status).toBe("hit");
 		expect(out.svg).toBe("<svg>cached</svg>");
 		expect(produce).not.toHaveBeenCalled();
+	});
+
+	it("refreshes a fresh entry on request and preserves it if rendering fails", async () => {
+		const key = "/api/stats?username=warm";
+		await setCachedRender("stats", key, "<svg>previous</svg>", 600);
+		const cached = await getCachedRender("stats", key);
+		const failure = await renderWithFallback({
+			service: "stats",
+			cacheKey: key,
+			freshSeconds: 600,
+			cached,
+			refresh: true,
+			produce: async () => {
+				throw new Error("upstream down");
+			},
+		});
+		expect(failure.status).toBe("stale");
+		expect(failure.svg).toBe("<svg>previous</svg>");
+		expect((await getCachedRender("stats", key))?.svg).toBe(
+			"<svg>previous</svg>",
+		);
+
+		const success = await renderWithFallback({
+			service: "stats",
+			cacheKey: key,
+			freshSeconds: 600,
+			cached,
+			refresh: true,
+			produce: async () => "<svg>new</svg>",
+		});
+		expect(success.status).toBe("miss");
+		expect((await getCachedRender("stats", key))?.svg).toBe("<svg>new</svg>");
 	});
 
 	it("falls back to the previous render when the producer throws", async () => {
