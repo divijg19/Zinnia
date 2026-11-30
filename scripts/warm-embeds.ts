@@ -10,9 +10,8 @@
  *
  * The render cache keeps a card for a day and can serve the previous render
  * for another day, so a card that is refreshed every few hours never
- * expires. That is what this script does: it re-requests each card with a
- * cache-busting parameter, which forces the origin to render it again while
- * leaving the cached entry itself in place.
+ * expires. This script bypasses the CDN and asks the origin to refresh cards
+ * that are at least five hours old, retaining the previous render on failure.
  *
  * The URLs come from `config/embeds.json`, which is the same file the smoke
  * check reads, so the two can never drift apart.
@@ -73,8 +72,8 @@ const rows: {
 
 for (const embed of embeds) {
 	const separator = embed.path.includes("?") ? "&" : "?";
-	const url = `${joinUrl(base, embed.path)}${separator}${cacheBustParam()}`;
-	const result = await fetchCard(url, budgetMs, retries, retryDelayMs);
+	const url = `${joinUrl(base, embed.path)}${separator}${cacheBustParam()}&_refresh=1`;
+	const result = await fetchCard(url, budgetMs, retries, retryDelayMs, true);
 
 	if (result.problems.length === 0) {
 		console.log(

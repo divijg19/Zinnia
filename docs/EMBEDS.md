@@ -27,10 +27,12 @@ embedded.
 bun run warm --base https://YOUR-DEPLOYMENT.vercel.app
 ```
 
-Re-requests every card with a cache-busting parameter. That forces the origin
-to render it again while leaving the cached entry in place, which is what
-keeps the render cache inside its freshness window: a card refreshed every
-few hours never expires, so a visitor never pays the cold path.
+Re-requests every card with a CDN cache-buster and `_refresh=1`. The origin
+refreshes an existing render when it is at least five hours old, retaining the
+previous body if the refresh fails. An earlier request remains a cache hit.
+The warmer rejects a stale response rather than reporting a failed refresh as
+success. With the six-hour schedule, successful refreshes keep the render
+cache inside its freshness window.
 
 The difference is visible. Measured against the live deployment, the same card
 answers in **7.7s cold and 0.6s warm**. The cold number is what a visitor

@@ -46,6 +46,22 @@ const STALE_WINDOW_SECONDS = 86400;
  */
 export const STALE_SERVE_SECONDS = 60;
 
+// Only an established card can be refreshed on demand, and only after five
+// hours since its last successful render. This keeps a public refresh hint
+// from repeatedly fetching upstream for a newly rendered card.
+const MIN_REFRESH_AGE_MS = 5 * 60 * 60 * 1000;
+
+export function shouldRefreshRender(
+	url: URL,
+	cached: CachedRender | null,
+): boolean {
+	return (
+		url.searchParams.get("_refresh") === "1" &&
+		cached !== null &&
+		Date.now() - cached.storedAtMs >= MIN_REFRESH_AGE_MS
+	);
+}
+
 /**
  * Cap on entries held per service in process memory. Serverless instances are
  * short-lived so a small bound is plenty; it exists only to stop a pathological
@@ -409,7 +425,8 @@ function releaseInFlight(coalesceKey: string, slot: InFlightSlot): void {
 }
 
 /**
- * A deadline that rejects with `RenderDeadlineError`. Always disposed by the
+ * A deadline that rejects with `RenderDeadlineError` (immediately if exhausted).
+ * Always disposed by the
  * caller so a cache deadline can never hold the event loop open.
  *
  * Exported for routes that run their own render flow rather than the shared
@@ -428,7 +445,7 @@ export function withDeadline<T>(promise: Promise<T>, budgetMs: number) {
 					// A pending cache deadline must never keep the instance alive.
 					timer.unref?.();
 				})
-			: null;
+			: Promise.reject(new RenderDeadlineError(budgetMs));
 	const settled = guard ? Promise.race([promise, guard]) : promise;
 	const dispose = () => {
 		if (timer !== undefined) clearTimeout(timer);
@@ -462,11 +479,13 @@ export async function renderWithFallback(options: {
 	cached: CachedRender | null;
 	produce: () => Promise<RenderedSvg>;
 	deadlineMs?: number;
+	/** Bypass a fresh hit without changing the cache identity or fallback. */
+	refresh?: boolean;
 }): Promise<RenderOutcome> {
 	const { service, cacheKey, freshSeconds, produce, cached } = options;
 	const budgetMs = options.deadlineMs ?? renderBudgetMs(Boolean(cached));
 
-	if (cached && Date.now() < cached.freshUntilMs) {
+	if (cached && !options.refresh && Date.now() < cached.freshUntilMs) {
 		return {
 			svg: cached.svg,
 			status: "hit",
