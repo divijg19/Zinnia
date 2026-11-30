@@ -25,6 +25,7 @@ import {
 	remainingRenderBudget,
 	renderCacheKey,
 	renderWithFallback,
+	shouldRefreshRender,
 	ttlForOutcome,
 } from "../lib/render-cache.js";
 import { getGithubPATForService } from "../lib/tokens.js";
@@ -327,6 +328,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
 			cacheKey,
 			freshSeconds: cacheSeconds,
 			cached,
+			refresh: shouldRefreshRender(url, cached),
 			// The budget bounds the whole response, so the time already spent
 			// counts against it.
 			deadlineMs: remainingRenderBudget(t0, Boolean(cached)),

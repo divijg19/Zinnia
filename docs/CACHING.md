@@ -47,7 +47,9 @@ served render does not depend on the timing at all.
 - `?debug=` and `?cache=` are excluded from the cache key, along with
   `_`-prefixed params: they select a response mode or a TTL rather than a
   different card. Underscore params also let `embed:smoke --cold` probe a CDN
-  miss without evicting the card.
+  miss without evicting the card. The warmer's `_refresh=1` requests a new
+  render for an existing card at least five hours old, without changing its
+  key or losing the previous render on failure.
 - Concurrent requests for the same card share one render. Five cards on one
   README page share a TTL, so they expire together; without coalescing that is
   five simultaneous GitHub API calls.

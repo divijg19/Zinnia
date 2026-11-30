@@ -30,12 +30,12 @@ function hangingRenderer() {
 	};
 }
 
-async function callRoute(user: string) {
+async function callRoute(user: string, query = "") {
 	const { default: handler } = await import("../../api/streak.js");
 	const res = makeRes();
 	const started = Date.now();
 	await handler(
-		makeReq(`/api/streak?user=${user}`) as unknown as VercelRequest,
+		makeReq(`/api/streak?user=${user}${query}`) as unknown as VercelRequest,
 		res as unknown as VercelResponse,
 	);
 	return { res, elapsed: Date.now() - started };
@@ -82,6 +82,32 @@ describe("api/streak render deadline", () => {
 		expect(elapsed).toBeLessThan(2000);
 		expect(res.send).toHaveBeenCalledWith(STALE_SVG);
 		expect(headerValue(res, "X-Cache-Status")).toBe("stale");
+	});
+
+	it("keeps ordinary visits fast but refreshes an older fresh entry on request", async () => {
+		const user = "refresh-old-user";
+		const renderer = hangingRenderer();
+		loaderMocks.resolveCompiledHandler.mockReturnValue(
+			"/fake/streak/dist/index.js",
+		);
+		loaderMocks.importByPath.mockResolvedValue(renderer);
+		const rc = await import("../../lib/render-cache.js");
+		const key = rc.renderCacheKey(
+			new URL(`http://localhost/api/streak?user=${user}`),
+		);
+		await rc.setCachedRender("streak", key, STALE_SVG, 86400);
+		const cached = await rc.getCachedRender("streak", key);
+		if (!cached) throw new Error("render was not cached");
+		cached.storedAtMs -= 6 * 60 * 60 * 1000;
+
+		const normal = await callRoute(user);
+		expect(headerValue(normal.res, "X-Cache-Status")).toBe("hit");
+		expect(renderer.renderForUser).not.toHaveBeenCalled();
+
+		const refreshed = await callRoute(user, "&_refresh=1");
+		expect(headerValue(refreshed.res, "X-Cache-Status")).toBe("stale");
+		expect(refreshed.res.send).toHaveBeenCalledWith(STALE_SVG);
+		expect(renderer.renderForUser).toHaveBeenCalledTimes(1);
 	});
 
 	it("answers with a renderable error card when nothing was rendered before", async () => {
