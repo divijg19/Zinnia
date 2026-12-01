@@ -311,13 +311,22 @@ export async function setCachedRender(
 }
 
 /** An in-flight render attempt. Compared by identity, never by promise value. */
-type InFlightSlot = { promise: Promise<RenderedSvg> };
+type InFlightSlot = {
+	promise: Promise<RenderedSvg>;
+	/** Set when this attempt can still write, but new requests may replace it. */
+	lateWriteTimer?: ReturnType<typeof setTimeout>;
+	persisting?: boolean;
+};
 
 const inFlight = new Map<string, InFlightSlot>();
 
 /** Renders currently coalescing. Exported for tests. */
 export function inFlightCount(): number {
-	return inFlight.size;
+	let count = 0;
+	for (const slot of inFlight.values()) {
+		if (slot.lateWriteTimer === undefined) count++;
+	}
+	return count;
 }
 
 /**
@@ -390,11 +399,8 @@ export function remainingRenderBudget(
 }
 
 /**
- * Run `produce` at most once per card at a time, persisting the result once.
- *
- * Coalescing is what stops a README page's five cards - sharing a TTL, and so
- * expiring together - from issuing five simultaneous GitHub API calls and
- * tripping secondary rate limits. Every awaiter shares the winner's body.
+ * Share an active render. A retry supersedes a producer that stopped coalescing.
+ * Coalescing is per card key and per instance.
  */
 function produceCoalesced(
 	coalesceKey: string,
@@ -402,28 +408,50 @@ function produceCoalesced(
 	persist: (result: RenderedSvg) => Promise<void>,
 ): InFlightSlot {
 	const existing = inFlight.get(coalesceKey);
-	if (existing) return existing;
-	// Identity token, filled in below. Comparing slots rather than promises
-	// keeps a settled slot from being cleared by (or clearing) a newer attempt.
+	if (existing) {
+		if (existing.lateWriteTimer === undefined) return existing;
+		releaseInFlight(coalesceKey, existing);
+	}
+	// Start in a microtask so the slot is registered before the producer runs.
 	const slot: InFlightSlot = {
-		promise: undefined as unknown as Promise<RenderedSvg>,
+		promise: Promise.resolve()
+			.then(produce)
+			.then(async (result) => {
+				if (inFlight.get(coalesceKey) !== slot) return result;
+				clearTimeout(slot.lateWriteTimer);
+				slot.lateWriteTimer = undefined;
+				// Keep sharing this attempt until the bounded KV write finishes.
+				// Starting a retry now could overlap writes for the same key.
+				slot.persisting = true;
+				await persist(result);
+				return result;
+			})
+			.finally(() => releaseInFlight(coalesceKey, slot)),
 	};
-	slot.promise = (async () => {
-		try {
-			const result = await produce();
-			await persist(result);
-			return result;
-		} finally {
-			releaseInFlight(coalesceKey, slot);
-		}
-	})();
 	inFlight.set(coalesceKey, slot);
 	return slot;
 }
 
 /** Clear a slot, but only if it is still the current attempt for that card. */
 function releaseInFlight(coalesceKey: string, slot: InFlightSlot): void {
+	clearTimeout(slot.lateWriteTimer);
 	if (inFlight.get(coalesceKey) === slot) inFlight.delete(coalesceKey);
+}
+
+function allowRenderRetry(coalesceKey: string, slot: InFlightSlot): void {
+	if (
+		inFlight.get(coalesceKey) !== slot ||
+		slot.persisting ||
+		slot.lateWriteTimer !== undefined
+	)
+		return;
+	// A late render may still warm the cache if no retry replaced it. Forget
+	// it after a bounded grace period so a hung producer cannot occupy the map.
+	slot.lateWriteTimer = setTimeout(
+		() => releaseInFlight(coalesceKey, slot),
+		renderBudgetMs(false),
+	);
+	slot.lateWriteTimer.unref?.();
 }
 
 /**
@@ -487,6 +515,7 @@ export async function renderWithFallback(options: {
 	bypassCache?: boolean;
 }): Promise<RenderOutcome> {
 	const { service, cacheKey, freshSeconds, produce, bypassCache } = options;
+	const coalesceKey = `${service}:${cacheKey}`;
 	const cached = bypassCache ? null : options.cached;
 	const budgetMs = options.deadlineMs ?? renderBudgetMs(Boolean(cached));
 
@@ -502,7 +531,7 @@ export async function renderWithFallback(options: {
 
 	const slot = bypassCache
 		? null
-		: produceCoalesced(`${service}:${cacheKey}`, produce, async (result) => {
+		: produceCoalesced(coalesceKey, produce, async (result) => {
 				await setCachedRender(
 					service,
 					cacheKey,
@@ -527,15 +556,12 @@ export async function renderWithFallback(options: {
 			deadlineExceeded: false,
 		};
 	} catch (err) {
-		// The producer may still resolve (and persist) after we stop waiting.
+		// A late producer can persist only while its slot is still current.
 		// `settled` is a race participant, so its later settlement - including
 		// rejection - is already handled and cannot surface as an unhandled
 		// rejection here.
 		if (slot && err instanceof RenderDeadlineError) {
-			// A producer that never settles would otherwise hold its coalescing
-			// slot forever: every later request would join the hung attempt and be
-			// served the same stale card, with no path back to a real render.
-			releaseInFlight(`${service}:${cacheKey}`, slot);
+			allowRenderRetry(coalesceKey, slot);
 		}
 		if (cached) {
 			return {
