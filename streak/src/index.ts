@@ -92,7 +92,9 @@ export async function renderForUser(
 	// compute a stable cache key for this username+params combination
 	const stableKey = (() => {
 		try {
-			const keys = Object.keys(params).sort();
+			const keys = Object.keys(params)
+				.filter((key) => key !== "_refresh" && key !== "force_refresh")
+				.sort();
 			const obj: Record<string, string> = {};
 			for (const k of keys) obj[k] = String(params[k]);
 			return `${username}:${JSON.stringify(obj)}`;
@@ -101,16 +103,14 @@ export async function renderForUser(
 		}
 	})();
 
-	const forceRefresh = !!(
-		params &&
-		(params.force_refresh === "1" ||
-			params.force_refresh === "true" ||
-			params.force_refresh === true)
-	);
+	const forceRefresh =
+		params.force_refresh === "1" ||
+		params.force_refresh === "true" ||
+		params.force_refresh === true;
 
 	// check LRU cache first — but never serve from the LRU when an explicit
 	// force_refresh was requested: the flag's contract is a fresh fetch.
-	if (!forceRefresh) {
+	if (!forceRefresh && params._refresh !== "1") {
 		const cached = DefaultLRU.get(stableKey);
 		if (cached) {
 			const ct = cached.type === "png" ? "image/png" : "image/svg+xml";

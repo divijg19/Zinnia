@@ -258,30 +258,11 @@ async function produceStreak(
 	res: VercelResponse,
 	url: URL,
 	user: string,
+	cacheSeconds: number,
+	writeLocal: (svg: string) => Promise<void>,
 ): Promise<unknown> {
 	try {
-		const cacheLocal = getCacheAdapterForService("streak");
 		const paramsObj = Object.fromEntries(url.searchParams);
-		const localKey = `streak:local:${user}:${JSON.stringify(paramsObj)}`;
-
-		const baseCacheSeconds = resolveCacheSeconds(
-			url,
-			["STREAK_CACHE_SECONDS", "CACHE_SECONDS"],
-			86400,
-		);
-		try {
-			const cached = await cacheLocal.get(localKey);
-			if (cached) {
-				// Always 200 + full cached body with ETag set. The TTL is the
-				// caller's, not a hardcoded day: Camo honours this max-age, and
-				// a floor here would pin a stale body in every reader's browser
-				// for a day no matter what `?cache=` asked for.
-				return sendFallbackSvg(res, String(cached), baseCacheSeconds);
-			}
-		} catch {
-			// ignore cache read errors
-		}
-
 		const renderer = await loadStreakRenderer();
 
 		// Ensure outgoing GraphQL POST bodies do not include internal keys
@@ -422,15 +403,17 @@ async function produceStreak(
 		const outIsError = typeof out.status === "number" && out.status >= 400;
 		const applyResponseCacheHeaders = () => {
 			if (outIsError) setShortCacheHeaders(res, 60);
-			else setCacheHeaders(res, baseCacheSeconds);
+			else setCacheHeaders(res, cacheSeconds);
 		};
 
-		const internalTTL = Math.max(baseCacheSeconds, 259200);
-		try {
-			if (!outIsError && typeof out.body === "string" && out.body) {
-				await cacheLocal.set(localKey, out.body, internalTTL);
-			}
-		} catch {}
+		if (
+			!outIsError &&
+			out.contentType === "image/svg+xml" &&
+			typeof out.body === "string" &&
+			out.body
+		) {
+			await writeLocal(out.body);
+		}
 
 		try {
 			// Always 200 + full body with ETag set (never 304-empty).
@@ -508,16 +491,28 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
 			["STREAK_CACHE_SECONDS", "CACHE_SECONDS"],
 			86400,
 		);
-		const cacheKey = renderCacheKey(url);
+		const force = url.searchParams.get("force_refresh");
+		const forceRefresh = force === "1" || force === "true";
+		const renderUrl = new URL(url);
+		for (const key of [...renderUrl.searchParams.keys()]) {
+			if (
+				key.startsWith("_") ||
+				["debug", "cache", "force_refresh"].includes(key)
+			) {
+				renderUrl.searchParams.delete(key);
+			}
+		}
+		const cacheKey = renderCacheKey(renderUrl);
 		diag.cache = { key: cacheKey, ttlSeconds: cacheSeconds };
 
 		// Fresh cached render: answer without touching GitHub at all.
 		const cached = await getCachedRender("streak", cacheKey);
-		if (
-			cached &&
-			!shouldRefreshRender(url, cached) &&
-			Date.now() < cached.freshUntilMs
-		) {
+		const refresh =
+			forceRefresh ||
+			(cached
+				? shouldRefreshRender(url, cached)
+				: url.searchParams.get("_refresh") === "1");
+		if (cached && !refresh && Date.now() < cached.freshUntilMs) {
 			diag.timing = { totalMs: Date.now() - t0 };
 			diag.cache = {
 				...(diag.cache as Record<string, unknown>),
@@ -536,22 +531,60 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
 			return sendSuccessSvg(res, cached.svg, cacheSeconds);
 		}
 
+		const localKey = `streak:local:${user}:${JSON.stringify(Object.fromEntries(renderUrl.searchParams))}`;
+		const cacheLocal = getCacheAdapterForService("streak");
+		const local = await cacheLocal.get(localKey);
+		const fallbackSvg =
+			typeof local === "string" && /<svg(?:\s|>)/.test(local) ? local : null;
+		const sendLocalFallback = (
+			svg: string,
+			seconds: number,
+			deadlineExceeded = false,
+		) =>
+			debug
+				? sendDebugJson(res, {
+						...diag,
+						ok: true,
+						stage: "done",
+						timing: { totalMs: Date.now() - t0 },
+						cache: { ...diag.cache, status: "fallback", deadlineExceeded },
+					})
+				: sendFallbackSvg(res, svg, seconds);
+		if (!refresh && fallbackSvg && !cached) {
+			return sendLocalFallback(fallbackSvg, cacheSeconds);
+		}
+		if (refresh) renderUrl.searchParams.set("_refresh", "1");
+		if (forceRefresh) renderUrl.searchParams.set("force_refresh", "1");
+
 		const recorder = createRecorder();
+		let acceptLocalWrite = true;
 		// Bound the render like every other card route. This flow can scrape
 		// every contribution year, each request with its own timeout, so an
 		// unbounded render can run past the point where an embedder stops
 		// waiting for the response.
 		const deadline = withDeadline(
-			produceStreak(req, recorder.res, url, user),
+			produceStreak(
+				req,
+				recorder.res,
+				renderUrl,
+				user,
+				cacheSeconds,
+				async (svg) => {
+					if (acceptLocalWrite) {
+						await cacheLocal.set(localKey, svg, Math.max(cacheSeconds, 259200));
+					}
+				},
+			),
 			// The budget bounds the whole response, so the time already spent
 			// - the render cache lookup - counts against it.
-			remainingRenderBudget(t0, Boolean(cached)),
+			remainingRenderBudget(t0, Boolean(cached || fallbackSvg)),
 		);
 		let produced = false;
 		try {
 			await deadline.settled;
 			produced = true;
 		} catch {
+			acceptLocalWrite = false;
 			// The producer failed or the deadline fired. Either way the previous
 			// render is worth more than waiting, and the branches below serve it
 			// when there is one.
@@ -566,16 +599,10 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
 		const contentType = headerOf(captured, "content-type");
 		const isSvg = !contentType || contentType.includes("svg");
 		const bodyText = typeof captured.body === "string" ? captured.body : "";
-		// The flow marks its own degraded payloads (`transient` for renderer
-		// errors and upstream error SVGs) and its cached ones (`fallback` for a
-		// body replayed from the filesystem cache); a real render sets nothing.
-		// Only `transient` means "do not trust this body". A `fallback` body is a
-		// perfectly good earlier render, so it is served as-is and promoted into
-		// the render cache rather than being treated as a failure and replaced.
-		// A render that never finished is equally untrustworthy: there is no
-		// body to serve at all.
 		const isErrorPayload =
-			!produced || headerOf(captured, "x-cache-status") === "transient";
+			!produced ||
+			headerOf(captured, "x-cache-status") === "transient" ||
+			(isSvg && !bodyText);
 
 		// A fresh error card is precisely when the previous render is worth more
 		// than the new one: keep the card visible and let upstream recover.
@@ -600,6 +627,9 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
 			markCacheStatus(res, "stale");
 			return sendSuccessSvg(res, cached.svg, STALE_SERVE_SECONDS);
 		}
+		if (isSvg && isErrorPayload && fallbackSvg) {
+			return sendLocalFallback(fallbackSvg, STALE_SERVE_SECONDS, !produced);
+		}
 
 		const freshCard = isSvg && !isErrorPayload && bodyText !== "";
 		if (freshCard) {
@@ -613,11 +643,15 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
 		// Nothing rendered and no previous render to fall back on: the standard
 		// error card, so an embedder still receives a renderable SVG instead of
 		// the empty body the recorder would otherwise hold.
-		if (!produced) {
+		if (!produced || (isSvg && !bodyText)) {
 			return handleRouteError(
 				req,
 				res,
-				new Error("streak render did not finish inside its budget"),
+				new Error(
+					produced
+						? "streak renderer returned an empty SVG"
+						: "streak render did not finish inside its budget",
+				),
 				{
 					service: "streak",
 					code: "STREAK_INTERNAL",
