@@ -11,8 +11,8 @@ name: Embeds
 #
 # The three steps are the whole contract:
 # 1. the manifest still describes what the profile README embeds
-# 2. every embedded card answers inside the budget
-# 3. every embedded card renders
+# 2. every embedded card is already fresh or renders within the warmer budget
+# 3. every embedded card is served within the reader-facing smoke budget
 on:
   schedule:
     # Every six hours, off the hour so it does not pile onto the busiest slot.
@@ -62,8 +62,8 @@ jobs:
           BASE: ${{ inputs.base || 'https://zinnia-rho.vercel.app' }}
         run: bun scripts/warm-embeds.ts --base "$BASE" --retries 2 --retry-delay 10000
 
-      # Diagnostics from the smoke step explain a warm failure (it prints the
-      # ?debug=1 payload for a broken card), so keep it running after a failure.
+      # Run after a warm failure to see whether readers can still get a card.
+      # --cold bypasses the CDN; the origin may still serve a cached render.
       - name: Smoke the cards
         if: ${{ !cancelled() }}
         env:

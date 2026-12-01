@@ -1,5 +1,10 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { fetchCard } from "../../scripts/lib/embed-contract";
+import {
+	fetchCard,
+	reportFailedAttempts,
+	SMOKE_BUDGET_MS,
+	WARM_BUDGET_MS,
+} from "../../scripts/lib/embed-contract";
 
 /**
  * A retry is only a retry if it reaches the origin again. Error cards carry a
@@ -19,13 +24,16 @@ const HEALTHY_SVG =
 const ERROR_SVG =
 	'<svg xmlns="http://www.w3.org/2000/svg" width="600" height="60" viewBox="0 0 600 60"><text>oops</text></svg>\n<!-- ZINNIA_ERR:STATS_INTERNAL -->';
 
-function response(body: string, cacheStatus = "miss"): FakeResponse {
+function response(
+	body: string,
+	cacheStatus: string | null = "miss",
+): FakeResponse {
 	const headers = new Map<string, string>([
 		["content-type", "image/svg+xml; charset=utf-8"],
 		["etag", '"abc"'],
 		["cache-control", "public, max-age=86400"],
-		["x-cache-status", cacheStatus],
 	]);
+	if (cacheStatus !== null) headers.set("x-cache-status", cacheStatus);
 	return {
 		status: 200,
 		headers: { get: (name) => headers.get(name.toLowerCase()) ?? null },
@@ -54,6 +62,7 @@ const CARD_URL = "https://cards.test/api/stats?username=divijg19&_cb=first";
 
 afterEach(() => {
 	vi.unstubAllGlobals();
+	vi.restoreAllMocks();
 });
 
 describe("fetchCard retries", () => {
@@ -122,16 +131,84 @@ describe("fetchCard retries", () => {
 		expect(calls).toHaveLength(2);
 		expect(new URL(calls[1] as string).searchParams.get("_refresh")).toBe("1");
 		expect(result.history[0]?.problems).toContain(
-			"refresh did not produce a new card (stale)",
+			"refresh served a previous card (stale)",
 		);
 		expect(result.problems).toEqual([]);
 	});
 
-	it("does not mistake a stale but valid SVG for a successful warm", async () => {
-		mockFetch([response(HEALTHY_SVG, "stale")]);
-		const result = await fetchCard(`${CARD_URL}&_refresh=1`, 5000, 0, 0, true);
-		expect(result.problems).toContain(
-			"refresh did not produce a new card (stale)",
+	it.each(["stale", "fallback"])(
+		"serves %s in smoke but fails refresh verification",
+		async (status) => {
+			mockFetch([response(HEALTHY_SVG, status)]);
+			const result = await fetchCard(
+				`${CARD_URL}&_refresh=1`,
+				5000,
+				0,
+				0,
+				true,
+			);
+			expect(result.problems).toContain(
+				`refresh served a previous card (${status})`,
+			);
+			expect((await fetchCard(CARD_URL, SMOKE_BUDGET_MS)).problems).toEqual([]);
+		},
+	);
+
+	it.each([null, "unknown"])(
+		"rejects an unverified refresh status (%s)",
+		async (status) => {
+			mockFetch([response(HEALTHY_SVG, status)]);
+			const result = await fetchCard(
+				`${CARD_URL}&_refresh=1`,
+				WARM_BUDGET_MS,
+				0,
+				0,
+				true,
+			);
+			expect(result.problems).toEqual([
+				`refresh was not verified (X-Cache-Status=${status ?? "-"})`,
+			]);
+		},
+	);
+
+	it("allows a 6100ms render when warming and fails it in smoke", async () => {
+		let now = 0;
+		vi.spyOn(Date, "now").mockImplementation(() => now);
+		vi.stubGlobal("fetch", async () => {
+			now += 6100;
+			return healthy();
+		});
+		const warm = await fetchCard(
+			`${CARD_URL}&_refresh=1`,
+			WARM_BUDGET_MS,
+			0,
+			0,
+			true,
+		);
+		const smoke = await fetchCard(CARD_URL, SMOKE_BUDGET_MS);
+		expect(warm.ms).toBe(6100);
+		expect(warm.problems).toEqual([]);
+		expect(smoke.problems).toEqual(["6100ms exceeds 5000ms budget"]);
+	});
+
+	it("reports an error card from a failed attempt even after a successful retry", async () => {
+		mockFetch([errorCard(), healthy()]);
+		const log = vi.spyOn(console, "log").mockImplementation(() => {});
+		const result = await fetchCard(
+			`${CARD_URL}&_refresh=1`,
+			WARM_BUDGET_MS,
+			1,
+			0,
+			true,
+		);
+		expect(result.problems).toEqual([]);
+		reportFailedAttempts(result);
+		expect(log).toHaveBeenCalledWith(expect.stringContaining("attempt 1/2"));
+		expect(log).toHaveBeenCalledWith(
+			expect.stringContaining("ZINNIA_ERR:STATS_INTERNAL"),
+		);
+		expect(log).not.toHaveBeenCalledWith(
+			expect.stringContaining("attempt 2/2"),
 		);
 	});
 });

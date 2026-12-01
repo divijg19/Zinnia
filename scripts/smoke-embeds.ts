@@ -26,10 +26,8 @@
  *   --retries      retries after the first attempt (default 1, so 2 attempts)
  *   --retry-delay  pause before each retry in ms (default 10000)
  *
- * Why the budget matters: GitHub Camo gives up fetching an origin image after
- * 10s and renders nothing at all, so an endpoint that answers in 9s is a
- * broken embed in a README even though the status is 200. 5000ms leaves
- * headroom for Camo's own fetch and for a GitHub API hiccup.
+ * GitHub Camo has a 10s origin timeout. The 5000ms smoke budget leaves
+ * headroom for Camo's fetching overhead and variation in origin latency.
  *
  * Examples:
  *   bun scripts/smoke-embeds.ts --base http://localhost:3000 --user divijg19
@@ -40,6 +38,8 @@ import {
 	fetchCard,
 	joinUrl,
 	loadManifest,
+	reportFailedAttempts,
+	SMOKE_BUDGET_MS,
 	withUser,
 } from "./lib/embed-contract.ts";
 
@@ -55,7 +55,7 @@ function has(name: string): boolean {
 }
 
 const configFile = flag("--config", "config/embeds.json");
-const BUDGET_MS = Number(flag("--budget", "5000")) || 5000;
+const BUDGET_MS = Number(flag("--budget", "")) || SMOKE_BUDGET_MS;
 const RETRIES = Math.max(0, Number(flag("--retries", "1")) || 0);
 const RETRY_DELAY_MS = Math.max(0, Number(flag("--retry-delay", "10000")) || 0);
 const COLD = has("--cold");
@@ -161,13 +161,7 @@ for (const embed of embeds) {
 	} else {
 		failures += 1;
 		console.log(`FAIL: ${embed.name} (${requestUrl})`);
-		for (const [index, attempt] of result.history.entries()) {
-			if (attempt.problems.length === 0) continue;
-			console.log(
-				`    attempt ${index + 1}/${result.attempts} (${attempt.ms}ms, X-Cache-Status=${attempt.cacheStatus}):`,
-			);
-			for (const problem of attempt.problems) console.log(`      - ${problem}`);
-		}
+		reportFailedAttempts(result);
 		await diagnose(embed.path);
 	}
 }
