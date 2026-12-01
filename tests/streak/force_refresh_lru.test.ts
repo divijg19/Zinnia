@@ -48,4 +48,17 @@ describe("renderForUser force_refresh vs LRU", () => {
 
 		expect(fetcherMocks.fetchContributions).toHaveBeenCalledTimes(1);
 	});
+
+	it("bypasses the LRU for a scheduled refresh without forcing a full history fetch", async () => {
+		const { renderForUser } = await import("../../streak/src/index.ts");
+		const user = "lru-scheduled-user";
+		await renderForUser(user);
+		await renderForUser(user, { _refresh: "1" });
+		await renderForUser(user);
+
+		expect(fetcherMocks.fetchContributions).toHaveBeenCalledTimes(2);
+		expect(fetcherMocks.fetchContributions).toHaveBeenLastCalledWith(user, {
+			forceRefresh: false,
+		});
+	});
 });
