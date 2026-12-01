@@ -105,12 +105,20 @@ export function handleRouteError(
 		debug: boolean;
 		diag: Diag;
 		username?: string;
+		requestToken?: string;
 	},
 ) {
-	const errName = err instanceof Error ? err.name : "Error";
-	const errMsg = redactSecretTokens(
-		err instanceof Error ? err.message : String(err),
-	).slice(0, 180);
+	const redact = (value: string) =>
+		redactSecretTokens(
+			opts.requestToken
+				? value.replaceAll(opts.requestToken, "[REDACTED]")
+				: value,
+		);
+	const errName = err instanceof Error ? redact(err.name) : "Error";
+	const errMsg = redact(err instanceof Error ? err.message : String(err)).slice(
+		0,
+		180,
+	);
 	// A missing user is a caller error with a different code and a different
 	// remedy than an internal fault, so it is reported as such rather than as
 	// `<service>: internal error`.
@@ -139,12 +147,10 @@ export function handleRouteError(
 	try {
 		console.error(
 			`${opts.service}: ${userMissing ? "user not found" : "internal error"}`,
-			err instanceof Error ? err.stack || err.message : String(err),
+			redact(err instanceof Error ? err.stack || err.message : String(err)),
 		);
 	} catch {}
-	setShortCacheHeaders(res, 60);
-	res.setHeader("X-Cache-Status", "transient");
-	return sendErrorSvg(req, res, message, code);
+	return sendErrorSvg(req, res, message, code, opts.requestToken ? null : 60);
 }
 
 /** Minimal standard error SVG with hidden error code comment. */
@@ -163,13 +169,14 @@ export function sendErrorSvg(
 	res: VercelResponse,
 	message: string,
 	code: ErrorCode,
-	ttlSeconds = 60,
+	ttlSeconds: number | null = 60,
 ) {
 	const body = svgError(message, code);
 	setSvgHeaders(res);
 	// Error responses are transient; use a short cache TTL so clients
 	// revalidate quickly when the service recovers.
-	setShortCacheHeaders(res, ttlSeconds);
+	if (ttlSeconds === null) res.setHeader("Cache-Control", "private, no-store");
+	else setShortCacheHeaders(res, ttlSeconds);
 	res.setHeader("X-Cache-Status", "transient");
 	// Diagnostic headers: only expose when explicitly enabled to avoid
 	// accidentally leaking messages in public production environments.
