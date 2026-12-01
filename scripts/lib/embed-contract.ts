@@ -3,8 +3,9 @@
  *
  * The smoke check and the warmer ask the same questions of a card response -
  * is it a 200, is it an SVG, is it cacheable, does it render - so the
- * definition lives here instead of being copied into each script. A card that
- * satisfies one script satisfies the other by construction.
+ * definition lives here instead of being copied into each script. Warming
+ * additionally verifies the reported refresh outcome and allows a cold render
+ * to take longer than the reader-facing smoke check.
  *
  * Why the contract exists at all: GitHub Camo fetches an embedded image with
  * a ten second socket timeout and does not cache a failure. A response that
@@ -12,6 +13,9 @@
  * all - it shows up as a broken image on the profile page, with nothing in
  * the browser to explain why.
  */
+
+export const WARM_BUDGET_MS = 8500;
+export const SMOKE_BUDGET_MS = 5000;
 
 /** One card URL, as it appears in the README of a GitHub profile. */
 export type EmbedSpec = {
@@ -253,6 +257,17 @@ export type CardResult = CardAttempt & {
 	history: CardAttempt[];
 };
 
+/** Include failed attempts even if a later retry recovered. */
+export function reportFailedAttempts(result: CardResult): void {
+	for (const [index, attempt] of result.history.entries()) {
+		if (attempt.problems.length === 0) continue;
+		console.log(
+			`    attempt ${index + 1}/${result.attempts} (${attempt.ms}ms, X-Cache-Status=${attempt.cacheStatus}):`,
+		);
+		for (const problem of attempt.problems) console.log(`      - ${problem}`);
+	}
+}
+
 /**
  * Give a retry its own cache-busting parameter.
  *
@@ -283,7 +298,7 @@ export async function fetchCard(
 	budgetMs: number,
 	retries = 0,
 	retryDelayMs = 0,
-	requireFreshRender = false,
+	verifyRefresh = false,
 ): Promise<CardResult> {
 	const history: CardAttempt[] = [];
 	let result: CardResult = {
@@ -310,8 +325,8 @@ export async function fetchCard(
 		let bytes = 0;
 		let cacheStatus = "-";
 
+		const started = Date.now();
 		try {
-			const started = Date.now();
 			const response = await fetch(attemptUrl, { cache: "no-store" });
 			status = response.status;
 			const contentType = response.headers.get("content-type") ?? "";
@@ -331,13 +346,17 @@ export async function fetchCard(
 				ms,
 				budgetMs,
 			});
-			if (
-				requireFreshRender &&
-				(cacheStatus === "stale" || cacheStatus === "fallback")
-			) {
-				problems.push(`refresh did not produce a new card (${cacheStatus})`);
+			if (verifyRefresh && cacheStatus !== "hit" && cacheStatus !== "miss") {
+				if (cacheStatus === "stale" || cacheStatus === "fallback") {
+					problems.push(`refresh served a previous card (${cacheStatus})`);
+				} else {
+					problems.push(
+						`refresh was not verified (X-Cache-Status=${cacheStatus})`,
+					);
+				}
 			}
 		} catch (error) {
+			ms = Date.now() - started;
 			problems = [`fetch failed: ${String(error)}`];
 		}
 

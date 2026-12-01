@@ -21,7 +21,7 @@
  *                              [--user NAME] [--retries N]
  *
  *   --base    origin to warm (default: the manifest's baseUrl)
- *   --budget  per-card time budget in ms (default 5000)
+ *   --budget  per-attempt time budget in ms (default 8500)
  *   --config  manifest path (default config/embeds.json)
  *   --user        warm another account instead of the manifest's username
  *   --retries     retries after the first attempt (default 2, so 3 attempts)
@@ -39,6 +39,8 @@ import {
 	fetchCard,
 	joinUrl,
 	loadManifest,
+	reportFailedAttempts,
+	WARM_BUDGET_MS,
 	withUser,
 } from "./lib/embed-contract.ts";
 
@@ -51,7 +53,7 @@ function flag(name: string, fallback: string): string {
 }
 
 const configFile = flag("--config", "config/embeds.json");
-const budgetMs = Number(flag("--budget", "5000")) || 5000;
+const budgetMs = Number(flag("--budget", "")) || WARM_BUDGET_MS;
 const retries = Math.max(0, Number(flag("--retries", "2")) || 0);
 const retryDelayMs = Math.max(0, Number(flag("--retry-delay", "10000")) || 0);
 const user = args.includes("--user") ? flag("--user", "") : undefined;
@@ -67,7 +69,7 @@ const rows: {
 	ms: number;
 	bytes: number;
 	cache: string;
-	ok: boolean;
+	outcome: string;
 }[] = [];
 
 for (const embed of embeds) {
@@ -75,30 +77,23 @@ for (const embed of embeds) {
 	const url = `${joinUrl(base, embed.path)}${separator}${cacheBustParam()}&_refresh=1`;
 	const result = await fetchCard(url, budgetMs, retries, retryDelayMs, true);
 
-	if (result.problems.length === 0) {
-		console.log(
-			`OK:   ${embed.name} (${result.ms}ms, ${result.bytes}b, X-Cache-Status=${result.cacheStatus})`,
-		);
-	} else {
-		failures += 1;
-		console.log(`FAIL: ${embed.name} (${url})`);
-		// Report every attempt: the last one can be a fast CDN hit on a cached
-		// error card, while the first one carries the real upstream diagnostic.
-		for (const [index, attempt] of result.history.entries()) {
-			if (attempt.problems.length === 0) continue;
-			console.log(
-				`    attempt ${index + 1}/${result.attempts} (${attempt.ms}ms, X-Cache-Status=${attempt.cacheStatus}):`,
-			);
-			for (const problem of attempt.problems) console.log(`      - ${problem}`);
-		}
-	}
+	const ok = result.problems.length === 0;
+	let outcome = "refresh failed";
+	if (ok) outcome = result.cacheStatus === "hit" ? "already fresh" : "rendered";
+	else failures += 1;
+	console.log(
+		`${ok ? "OK:  " : "FAIL:"} ${embed.name}: ${outcome} (${result.ms}ms, ${result.bytes}b, X-Cache-Status=${result.cacheStatus})`,
+	);
+	if (!ok) console.log(`    ${url}`);
+	reportFailedAttempts(result);
+
 	rows.push({
 		card: embed.name,
 		status: result.status,
 		ms: result.ms,
 		bytes: result.bytes,
 		cache: result.cacheStatus,
-		ok: result.problems.length === 0,
+		outcome,
 	});
 }
 
