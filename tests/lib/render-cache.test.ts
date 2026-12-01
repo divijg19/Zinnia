@@ -379,6 +379,100 @@ describe("renderWithFallback", () => {
 		expect(retried.svg).toBe("<svg>recovered</svg>");
 	});
 
+	it("does not persist a timed-out render after its retry succeeds", async () => {
+		const kv = fakeKv();
+		vi.stubGlobal("fetch", kv.impl);
+		process.env.UPSTASH_REST_URL = KV_URL;
+		process.env.UPSTASH_REST_TOKEN = "token";
+		const key = "/api/stats?username=out-of-order";
+		const late = Promise.withResolvers<string>();
+		const started = Promise.withResolvers<void>();
+		const first = render(
+			"stats",
+			key,
+			() => {
+				started.resolve();
+				return late.promise;
+			},
+			{ deadlineMs: 0 },
+		);
+		await started.promise;
+		await expect(first).rejects.toThrow("render deadline exceeded");
+
+		const newer = "<svg>retry</svg>";
+		await render("stats", key, async () => newer);
+		late.resolve("<svg>older</svg>");
+		await new Promise<void>((resolve) => setImmediate(resolve));
+
+		expect((await getCachedRender("stats", key))?.svg).toBe(newer);
+		expect(kv.calls.filter(([command]) => command === "SET")).toHaveLength(1);
+		clearRenderMemory();
+		expect((await getCachedRender("stats", key))?.svg).toBe(newer);
+	});
+
+	it("lets a late render warm the cache when no retry has replaced it", async () => {
+		const key = "/api/stats?username=late-without-retry";
+		const late = Promise.withResolvers<string>();
+		const attempt = render("stats", key, () => late.promise, { deadlineMs: 0 });
+		await expect(attempt).rejects.toThrow("render deadline exceeded");
+
+		late.resolve("<svg>late but current</svg>");
+		await new Promise<void>((resolve) => setImmediate(resolve));
+		expect((await getCachedRender("stats", key))?.svg).toBe(
+			"<svg>late but current</svg>",
+		);
+	});
+
+	it("discards a render that finishes after the late-write window", async () => {
+		vi.stubEnv("RENDER_CEILING_MS", "1000");
+		vi.useFakeTimers();
+		try {
+			const key = "/api/stats?username=expired-attempt";
+			const late = Promise.withResolvers<string>();
+			const attempt = render("stats", key, () => late.promise, {
+				deadlineMs: 0,
+			});
+			await expect(attempt).rejects.toThrow("render deadline exceeded");
+
+			await vi.advanceTimersByTimeAsync(1000);
+			late.resolve("<svg>expired attempt</svg>");
+			await vi.advanceTimersByTimeAsync(0);
+			expect(await getCachedRender("stats", key)).toBeNull();
+		} finally {
+			vi.useRealTimers();
+			vi.unstubAllEnvs();
+		}
+	});
+
+	it("keeps sharing a render while its KV write is pending", async () => {
+		process.env.UPSTASH_REST_URL = KV_URL;
+		process.env.UPSTASH_REST_TOKEN = "token";
+		const kv = fakeKv();
+		const writing = Promise.withResolvers<void>();
+		const release = Promise.withResolvers<void>();
+		vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
+			writing.resolve();
+			await release.promise;
+			return kv.impl(url, init);
+		});
+		const key = "/api/stats?username=write-pending";
+		const body = "<svg>current</svg>";
+		const first = render("stats", key, async () => body);
+		await writing.promise;
+
+		const retry = vi.fn(async () => "<svg>duplicate</svg>");
+		await expect(
+			render("stats", key, retry, { deadlineMs: 0 }),
+		).rejects.toThrow("render deadline exceeded");
+		const joined = render("stats", key, retry);
+		release.resolve();
+
+		expect((await first).svg).toBe(body);
+		expect((await joined).svg).toBe(body);
+		expect(retry).not.toHaveBeenCalled();
+		expect(kv.calls.filter(([command]) => command === "SET")).toHaveLength(1);
+	});
+
 	it("rethrows when the producer fails and nothing is cached", async () => {
 		await expect(
 			render("stats", "/api/stats?username=nobody", async () => {
