@@ -29,6 +29,9 @@ export type EmbedSpec = {
 export type EmbedManifest = {
 	/** Origin that serves the cards, e.g. `https://zinnia-rho.vercel.app`. */
 	baseUrl: string;
+	/** Public GitHub repository containing the profile README. */
+	profile?: string;
+	ref?: string;
 	embeds: EmbedSpec[];
 };
 
