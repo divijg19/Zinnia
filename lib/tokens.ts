@@ -1,6 +1,5 @@
 // Ensure dotenv is loaded early in dev so PAT_* env vars are available
 import "./env.js";
-import type { VercelRequest } from "@vercel/node";
 
 const STATIC_PAT_KEYS = ["PAT_1", "PAT_2", "PAT_3", "PAT_4", "PAT_5"] as const;
 
@@ -231,77 +230,19 @@ export function hasAnyPatEnv(): boolean {
 	}
 }
 
-/**
- * Seed `PAT_1` for upstream libs that assume it exists: mirror the first
- * configured `PAT_*`, else accept a caller-provided token from
- * `Authorization` / `x-github-token` headers (stripping the scheme).
- */
-export function seedPatFromRequestHeaders(req: VercelRequest): void {
-	try {
-		if (process.env.PAT_1 && process.env.PAT_1.trim().length > 0) return;
-		// Some upstream libs assume PAT_1 exists even if PAT_2..PAT_N are set.
-		// If we have any PAT_* already, mirror the first one into PAT_1.
-		for (const [k, v] of Object.entries(process.env)) {
-			if (!/^PAT_\d+$/.test(k)) continue;
-			if (typeof v !== "string") continue;
-			if (v.trim().length === 0) continue;
-			process.env.PAT_1 = v;
-			break;
-		}
-		if (process.env.PAT_1 && process.env.PAT_1.trim().length > 0) return;
-		const authRaw =
-			(req.headers.authorization as string | undefined) ||
-			(req.headers.Authorization as string | undefined);
-		const xTokenRaw = req.headers["x-github-token"] as string | undefined;
-		const candidate = String(xTokenRaw || authRaw || "").trim();
-		if (!candidate) return;
-		const token = candidate
-			.replace(/^token\s+/i, "")
-			.replace(/^bearer\s+/i, "")
-			.trim();
-		if (!token) return;
-		process.env.PAT_1 = token;
-	} catch {
-		// ignore
-	}
-}
-
-/**
- * Per-service PAT bootstrap shared by the card routes: prefer the service's
- * pinned token as the `PAT_1` mirror for upstream libs that assume it
- * exists, then accept caller-provided tokens from request headers.
- * Never throws; presence checks stay with the caller.
- */
-export function seedServicePat(service: string, req: VercelRequest): void {
-	try {
-		const token = getGithubPATForService(service);
-		if (
-			token &&
-			(!process.env.PAT_1 || process.env.PAT_1.trim().length === 0)
-		) {
-			process.env.PAT_1 = String(token);
-		}
-	} catch {
-		// ignore
-	}
-	seedPatFromRequestHeaders(req);
-}
-
-/**
- * Run `fn` with per-request PAT seeding that never leaks into subsequent
- * requests sharing a warm runtime. Seeding itself stays explicit inside
- * `fn`; this only snapshots and restores `PAT_1`.
- */
-export async function withPatEnv<T>(fn: () => Promise<T>): Promise<T> {
-	const prevPat1 = process.env.PAT_1;
-	try {
-		return await fn();
-	} finally {
-		try {
-			if (prevPat1 === undefined) delete process.env.PAT_1;
-			else process.env.PAT_1 = prevPat1;
-		} catch {}
-	}
+/** Read a caller-supplied token without changing the deployment's PAT pool. */
+export function getRequestPat(
+	headers: Record<string, string | string[] | undefined>,
+): string | undefined {
+	const raw =
+		headers["x-github-token"] || headers.authorization || headers.Authorization;
+	if (typeof raw !== "string") return undefined;
+	return (
+		raw
+			.trim()
+			.replace(/^(?:token|bearer)(?:\s+|$)/i, "")
+			.trim() || undefined
+	);
 }
 
 /**

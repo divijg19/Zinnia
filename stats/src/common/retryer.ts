@@ -7,10 +7,9 @@ import { logger } from "./utils.js";
 // to an unauthenticated request due to sparse key numbering (e.g. only
 // PAT_1 and PAT_3 defined). Keys use the same `PAT_\d+` shape as
 // `lib/tokens.ts` discovery; whitespace-only values are ignored.
-// Resolved per invocation (not frozen at import) so env changes after
-// module load (warm lambdas, per-request seeding) are honored.
+// Resolve deployment PATs per invocation rather than at module load.
 interface PatEntry {
-	key: string;
+	key?: string;
 	token: string;
 }
 
@@ -78,6 +77,8 @@ async function rotate(
 	attempt: number,
 	ttlSeconds: number,
 ): Promise<void> {
+	// A request credential has no deployment slot to mark or rotate to.
+	if (!entry.key) return;
 	logger.log(`${entry.key} Failed`);
 	try {
 		const { markPatExhaustedAsync } = await import("../../../lib/tokens.js");
@@ -121,12 +122,14 @@ export type FetcherFunction<V> = (
  * @param fetcher The fetcher function.
  * @param variables Object with arguments to pass to the fetcher function.
  * @param retries How many times to retry.
+ * @param requestToken An isolated credential, used without deployment rotation.
  * @returns The response from the fetcher function.
  */
 export const retryer = async <V>(
 	fetcher: FetcherFunction<V>,
 	variables: V,
 	retries = 0,
+	requestToken?: string,
 ): Promise<{
 	data: {
 		data?: any;
@@ -143,7 +146,7 @@ export const retryer = async <V>(
 		};
 	};
 }> => {
-	const slots = resolveEntries();
+	const slots = requestToken ? [{ token: requestToken }] : resolveEntries();
 	if (slots.length === 0) {
 		throw new CustomError("No GitHub API tokens found", CustomError.NO_TOKENS);
 	}
