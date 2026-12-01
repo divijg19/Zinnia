@@ -183,6 +183,34 @@ for (const route of ROUTES) {
 			}
 		});
 
+		it("stores deployment freshness independently of response TTL overrides", async () => {
+			vi.stubEnv("RENDER_CACHE", "1");
+			vi.stubEnv("PAT_1", "deployment-token");
+			vi.stubEnv(
+				`${route.service.toUpperCase().replace("-", "_")}_CACHE_SECONDS`,
+				"300",
+			);
+			const now = vi.spyOn(Date, "now").mockReturnValue(10_000);
+			try {
+				const handler = await route.load();
+				const fresh = makeRes();
+				await handler(makeReq(`${route.url}&cache=10`), fresh);
+				expect(fresh._headers.get("cache-control")).toContain(
+					"max-age=10, s-maxage=10",
+				);
+
+				now.mockReturnValue(290_500);
+				const hit = makeRes();
+				await handler(makeReq(`${route.url}&cache=900`), hit);
+				expect(hit._headers.get("x-cache-status")).toBe("hit");
+				expect(hit._headers.get("cache-control")).toContain(
+					"max-age=19, s-maxage=19",
+				);
+			} finally {
+				now.mockRestore();
+			}
+		});
+
 		it("keeps overlapping request credentials out of shared render state", async () => {
 			const saved = snapshotPatEnv();
 			try {
