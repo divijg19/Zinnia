@@ -32,8 +32,8 @@ embed that shows nothing is a broken image on someone's profile.
    `bun run vercel:deploy` with `VERCEL_TOKEN` set.
 5. **Point the manifest at your instance.** `config/embeds.json` holds the
    card URLs, and the warmer, the smoke check and CI all read it: set its
-   `baseUrl` to your deployment and the `username` in each path to yours, or
-   the checks keep verifying someone else's cards.
+   `baseUrl` to your deployment, `profile` to the public `OWNER/REPO` with
+   your profile README, and the `username` in each path to yours.
 
 ## Getting started
 

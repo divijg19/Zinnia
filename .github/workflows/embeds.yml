@@ -20,10 +20,15 @@ on:
   workflow_dispatch:
     inputs:
       base:
-        description: "Origin to check"
+        description: "Override the manifest origin for warm and smoke checks"
+        type: string
         required: false
-        default: "https://zinnia-rho.vercel.app"
   workflow_call:
+    inputs:
+      base:
+        description: "Override the manifest origin for warm and smoke checks"
+        type: string
+        required: false
 
 permissions:
   contents: read
@@ -53,19 +58,23 @@ jobs:
       # The scripts only use bun built-ins and fetch, so there is nothing to
       # install: no `bun install` step, no lockfile, no cache.
       - name: Check the manifest against the profile README
-        env:
-          BASE: ${{ inputs.base || 'https://zinnia-rho.vercel.app' }}
         run: bun scripts/check-profile-embeds.ts
 
       - name: Warm the cards
         env:
-          BASE: ${{ inputs.base || 'https://zinnia-rho.vercel.app' }}
-        run: bun scripts/warm-embeds.ts --base "$BASE" --retries 2 --retry-delay 10000
+          BASE: ${{ inputs.base }}
+        run: |
+          args=()
+          if [[ -n "$BASE" ]]; then args+=(--base "$BASE"); fi
+          bun scripts/warm-embeds.ts "${args[@]}"
 
       # Run after a warm failure to see whether readers can still get a card.
       # --cold bypasses the CDN; the origin may still serve a cached render.
       - name: Smoke the cards
         if: ${{ !cancelled() }}
         env:
-          BASE: ${{ inputs.base || 'https://zinnia-rho.vercel.app' }}
-        run: bun scripts/smoke-embeds.ts --base "$BASE" --cold
+          BASE: ${{ inputs.base }}
+        run: |
+          args=()
+          if [[ -n "$BASE" ]]; then args+=(--base "$BASE"); fi
+          bun scripts/smoke-embeds.ts --cold "${args[@]}"
