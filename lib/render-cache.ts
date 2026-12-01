@@ -139,7 +139,10 @@ function kvKeyFor(service: string, cacheKey: string): string {
  */
 export function renderCacheKey(url: URL): string {
 	const params = new URLSearchParams();
-	for (const [key, value] of cardIdentityParams(url.searchParams)) {
+	for (const [key, value] of cardIdentityParams(
+		url.pathname,
+		url.searchParams,
+	)) {
 		const lower = key.toLowerCase();
 		if (lower === "debug" || lower === "cache") continue;
 		if (key.startsWith("_")) continue;

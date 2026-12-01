@@ -1,6 +1,7 @@
 {
 	"$comment": "The card URLs embedded in the GitHub profile README. Keep this file in sync with the README: the warmer refreshes exactly these cards, and the smoke check asserts the contract on exactly these cards. `scripts/warm-embeds.ts` and `scripts/smoke-embeds.ts` both read it.",
 	"baseUrl": "https://zinnia-rho.vercel.app",
+	"profile": "divijg19/divijg19",
 	"embeds": [
 		{
 			"name": "stats",

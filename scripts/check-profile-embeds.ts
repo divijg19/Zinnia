@@ -23,12 +23,12 @@
  *   bun scripts/check-profile-embeds.ts [--profile OWNER/REPO] [--ref REF]
  *                                      [--config FILE]
  *
- *   --profile profile repository that holds the README (default divijg19/divijg19)
- *   --ref     branch of that repository (default main)
+ *   --profile profile repository that holds the README (default: manifest profile)
+ *   --ref     ref of that repository (default: manifest ref, then main)
  *   --config  manifest path (default config/embeds.json)
  */
 import { embedIdentity } from "../lib/card-identity.ts";
-import { loadManifest } from "./lib/embed-contract.ts";
+import { joinUrl, loadManifest } from "./lib/embed-contract.ts";
 
 const args = process.argv.slice(2);
 function flag(name: string, fallback: string): string {
@@ -39,10 +39,15 @@ function flag(name: string, fallback: string): string {
 }
 
 const configFile = flag("--config", "config/embeds.json");
-const profile = flag("--profile", "divijg19/divijg19");
-const ref = flag("--ref", "main");
-
 const manifest = await loadManifest(configFile);
+const profile = flag("--profile", manifest.profile ?? "");
+const ref = flag("--ref", manifest.ref ?? "main");
+if (!/^[\w-]+\/[\w.-]+$/.test(profile)) {
+	console.error(
+		`FAIL: set "profile" to OWNER/REPO in ${configFile} or pass --profile OWNER/REPO`,
+	);
+	process.exit(1);
+}
 const origin = new URL(manifest.baseUrl);
 
 /**
@@ -56,7 +61,7 @@ const origin = new URL(manifest.baseUrl);
 function readmeUrls(markdown: string): string[] {
 	const urls: string[] = [];
 	for (const match of markdown.matchAll(/src=["']([^"']+)["']/g)) {
-		if (match[1]) urls.push(match[1]);
+		if (match[1]) urls.push(match[1].replaceAll("&amp;", "&"));
 	}
 	for (const match of markdown.matchAll(/!\[[^\]]*\]\(([^)\s]+)/g)) {
 		if (match[1]) urls.push(match[1]);
@@ -64,7 +69,7 @@ function readmeUrls(markdown: string): string[] {
 	return urls;
 }
 
-const rawUrl = `https://raw.githubusercontent.com/${profile}/${ref}/README.md`;
+const rawUrl = `https://raw.githubusercontent.com/${profile}/${encodeURIComponent(ref)}/README.md`;
 const response = await fetch(rawUrl);
 if (!response.ok) {
 	console.error(`FAIL: could not read ${rawUrl} (HTTP ${response.status})`);
@@ -80,7 +85,11 @@ for (const url of readmeUrls(markdown)) {
 
 const inManifest = new Map<string, string>();
 for (const embed of manifest.embeds) {
-	const id = embedIdentity(embed.path, manifest.baseUrl, origin.origin);
+	const id = embedIdentity(
+		joinUrl(manifest.baseUrl, embed.path),
+		undefined,
+		origin.origin,
+	);
 	if (id) inManifest.set(id, embed.path);
 }
 

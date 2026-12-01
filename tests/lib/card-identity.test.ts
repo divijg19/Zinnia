@@ -11,6 +11,7 @@ describe("cardIdentityParams", () => {
 	it("canonicalizes user to username and sorts the entries", () => {
 		expect(
 			cardIdentityParams(
+				"/api/streak",
 				new URLSearchParams("theme=watchdog&user=divijg19&hide_border=true"),
 			),
 		).toEqual([
@@ -22,6 +23,7 @@ describe("cardIdentityParams", () => {
 
 	it("collapses both spellings when they agree", () => {
 		const entries = cardIdentityParams(
+			"/api/streak",
 			new URLSearchParams("user=alice&username=alice&theme=dark"),
 		);
 		expect(entries.filter(([key]) => key === "user")).toEqual([]);
@@ -32,6 +34,7 @@ describe("cardIdentityParams", () => {
 
 	it("keeps both spellings when they disagree", () => {
 		const keys = cardIdentityParams(
+			"/api/streak",
 			new URLSearchParams("user=alice&username=bob"),
 		).map(([key]) => key);
 		expect(keys).toContain("user");
@@ -58,6 +61,31 @@ describe("embedIdentity", () => {
 			embedIdentity("https://x/api/stats?theme=dark&username=alice"),
 		);
 	});
+
+	it("keeps encoded query delimiters inside their value", () => {
+		const base = "https://x/api/stats?username=alice&custom_title=";
+		expect(embedIdentity(`${base}A%26show_icons%3Dtrue`)).not.toBe(
+			embedIdentity(`${base}A&show_icons=true`),
+		);
+	});
+
+	it("preserves the order of values for repeated keys", () => {
+		const base = "https://x/api/stats?username=alice&hide=";
+		expect(embedIdentity(`${base}stars&hide=issues`)).not.toBe(
+			embedIdentity(`${base}issues&hide=stars`),
+		);
+	});
+
+	it.each(["/api/stats?User=alice", "/api/leetcode?user=alice"])(
+		"does not canonicalize an unsupported alias (%s)",
+		(path) => {
+			expect(embedIdentity(`https://x${path}`)).not.toBe(
+				embedIdentity(
+					`https://x${path.replace(/(?:User|user)=/, "username=")}`,
+				),
+			);
+		},
+	);
 
 	it("rejects URLs from another origin", () => {
 		expect(
