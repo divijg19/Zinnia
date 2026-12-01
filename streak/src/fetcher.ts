@@ -7,6 +7,7 @@ import {
 	getGithubPATWithKeyForServiceAsync,
 	markPatExhaustedAsync,
 } from "../../lib/tokens.js";
+import { readContribCache, writeContribCache } from "./contrib_cache.ts";
 import { sanitizeToToday } from "./current_streak.ts";
 import type { ContributionDay } from "./types.ts";
 
@@ -85,65 +86,30 @@ async function scrapeContributionsFullHistory(
 	const todayISO = new Date().toISOString().slice(0, 10);
 	const byDate = new Map<string, number>();
 
-	// Determine the earliest year from the public profile API. Fall back to a
-	// bounded recent window when it is unreachable (e.g. rate limited or no
-	// profile), so streaks up to several years are still respected.
-	let startYear: number | null = null;
-	try {
-		const res = await fetchWithTimeout(
-			`https://api.github.com/users/${encodeURIComponent(username)}`,
-		);
-		if (res.ok) {
-			const j = (await res.json()) as { created_at?: string };
-			if (typeof j?.created_at === "string" && /^\d{4}-/.test(j.created_at)) {
-				const y = Number(j.created_at.slice(0, 4));
-				if (Number.isFinite(y) && y >= 2005 && y <= thisYear) startYear = y;
-			}
-		}
-	} catch {
-		// ignore and use the bounded fallback below
-	}
-	if (startYear === null) startYear = Math.max(2005, thisYear - 2);
+	const userPath = encodeURIComponent(username);
+	const profile = await fetchWithTimeout(
+		`https://api.github.com/users/${userPath}`,
+	);
+	if (!profile.ok)
+		throw new Error(`streak profile unavailable (HTTP ${profile.status})`);
+	const { created_at } = (await profile.json()) as { created_at?: string };
+	const startYear = accountYear(created_at, thisYear);
 
 	for (let y = startYear; y <= thisYear; y++) {
-		try {
-			const resp = await fetchWithTimeout(
-				`https://github.com/users/${encodeURIComponent(username)}/contributions?from=${y}-01-01&to=${y}-12-31`,
+		const resp = await fetchWithTimeout(
+			`https://github.com/users/${userPath}/contributions?from=${y}-01-01&to=${y}-12-31`,
+		);
+		if (!resp.ok)
+			throw new Error(
+				`streak calendar unavailable for ${y} (HTTP ${resp.status})`,
 			);
-			if (!resp.ok) continue;
-			const text = await resp.text();
-			for (const c of parseContributionsHtml(text)) {
-				// The current-year page includes future zero cells; drop them so
-				// trailing zeros cannot reset the running streak.
-				if (c.date > todayISO) continue;
-				byDate.set(c.date, (byDate.get(c.date) ?? 0) + c.count);
-			}
-		} catch (yearErr) {
-			try {
-				if (process.env.STREAK_DEBUG === "1")
-					console.warn(
-						"streak: full-history scrape failed for year",
-						y,
-						String(yearErr),
-					);
-			} catch {}
-		}
-	}
-
-	// Last-resort fallback: the trailing bare page (single-year window).
-	if (byDate.size === 0) {
-		try {
-			const resp = await fetchWithTimeout(
-				`https://github.com/users/${encodeURIComponent(username)}/contributions`,
-			);
-			if (resp.ok) {
-				const text = await resp.text();
-				for (const c of parseContributionsHtml(text)) {
-					byDate.set(c.date, c.count);
-				}
-			}
-		} catch {
-			// ignore; the caller handles empty results
+		const days = parseContributionsHtml(await resp.text()).filter(
+			({ date }) => date.startsWith(`${y}-`) && date <= todayISO,
+		);
+		if (days.length === 0)
+			throw new Error(`streak calendar unavailable for ${y}`);
+		for (const { date, count } of days) {
+			byDate.set(date, count);
 		}
 	}
 
@@ -269,11 +235,64 @@ async function doGraphQL(
 	return parsed;
 }
 
-import {
-	type ContribMeta,
-	readContribCache,
-	writeContribCache,
-} from "./contrib_cache.ts";
+function accountYear(createdAt: unknown, thisYear: number): number {
+	const year =
+		typeof createdAt === "string" ? new Date(createdAt).getUTCFullYear() : NaN;
+	if (!Number.isInteger(year) || year < 2005 || year > thisYear) {
+		throw new Error("streak account creation date unavailable");
+	}
+	return year;
+}
+
+type GraphQLCalendar = {
+	errors?: unknown[];
+	data?: {
+		user?: {
+			createdAt?: string;
+			contributionsCollection?: {
+				contributionYears?: number[];
+				contributionCalendar?: {
+					weeks?: {
+						contributionDays?: { date: string; contributionCount: number }[];
+					}[];
+				};
+			};
+		};
+	};
+};
+
+function calendarDays(
+	result: GraphQLCalendar | null,
+	year: number,
+): ContributionDay[] {
+	const weeks =
+		result?.data?.user?.contributionsCollection?.contributionCalendar?.weeks;
+	if (result?.errors?.length || !Array.isArray(weeks)) {
+		throw new Error(`streak calendar unavailable for ${year}`);
+	}
+	const days: ContributionDay[] = [];
+	for (const week of weeks) {
+		if (!Array.isArray(week?.contributionDays)) {
+			throw new Error(`invalid streak calendar for ${year}`);
+		}
+		for (const day of week.contributionDays) {
+			if (
+				!day ||
+				typeof day.date !== "string" ||
+				!Number.isInteger(day.contributionCount) ||
+				day.contributionCount < 0
+			) {
+				throw new Error(`invalid streak calendar for ${year}`);
+			}
+			if (day.date.startsWith(`${year}-`)) {
+				days.push({ date: day.date, count: day.contributionCount });
+			}
+		}
+	}
+	const clean = sanitizeToToday(days);
+	if (!clean.length) throw new Error(`streak calendar unavailable for ${year}`);
+	return clean;
+}
 
 export async function fetchContributions(
 	username: string,
@@ -282,210 +301,69 @@ export async function fetchContributions(
 	const forceRefresh = !!options?.forceRefresh;
 	const thisYear = new Date().getUTCFullYear();
 	const patInfo = await getGithubPATWithKeyForServiceAsync("streak");
+	if (!patInfo) return scrapeContributionsFullHistory(username);
 
-	if (!patInfo) {
-		// Fallback: scrape the public GitHub contributions history. The bare
-		// page only shows a trailing ~1-year window; scrape per-year pages so
-		// streaks longer than ~365 days are not clipped.
-		try {
-			const days = await scrapeContributionsFullHistory(username);
-			if (days.length > 0) {
-				return days;
-			}
-		} catch (scrapeErr) {
-			try {
-				if (process.env.STREAK_DEBUG === "1")
-					console.warn(
-						"streak: public contributions scrape failed",
-						String(scrapeErr),
-					);
-			} catch {}
-			throw new Error("no-github-pat-or-scrape-failed");
-		}
-	}
-
-	// Try cached contributions unless forced refresh
-	const FULL_RESYNC_MS = Number(
-		process.env.STREAK_FULL_RESYNC_MS || 72 * 60 * 60 * 1000,
-	); // 72h default
-	if (!forceRefresh) {
-		try {
-			const cached = await readContribCache(username);
-			if (cached && Array.isArray(cached.days) && cached.days.length > 0) {
-				const meta: ContribMeta | null = cached.meta ?? null;
-				const ageMs = meta?.ts ? Date.now() - meta.ts : Infinity;
-				// if cached is fresh enough, attempt incremental fetch
-				if (ageMs < FULL_RESYNC_MS) {
-					try {
-						// Determine years to request: from cached.meta.lastDate's year to current year
-						const startYear = meta?.lastDate
-							? new Date(meta.lastDate).getUTCFullYear()
-							: thisYear;
-						const yearsToRequest: number[] = [];
-						for (let y = startYear; y <= thisYear; y++) yearsToRequest.push(y);
-						const newDays: ContributionDay[] = [];
-						if (patInfo) {
-							for (const y of yearsToRequest) {
-								const result = await doGraphQL(
-									yearQuery(y),
-									{ login: username, __patKey: patInfo.key },
-									patInfo.token,
-								);
-								const weeks =
-									result?.data?.user?.contributionsCollection
-										?.contributionCalendar?.weeks ?? [];
-								for (const week of weeks) {
-									for (const d of week.contributionDays) {
-										newDays.push({ date: d.date, count: d.contributionCount });
-									}
-								}
-							}
-						}
-						// merge cached.days and newDays
-						const map = new Map<string, number>();
-						for (const d of cached.days) map.set(d.date, Number(d.count) || 0);
-						for (const d of newDays) map.set(d.date, Number(d.count) || 0);
-						const merged = Array.from(map.entries()).map(([date, count]) => ({
-							date,
-							count,
-						}));
-						merged.sort(byDateAsc);
-						// Drop any future/trailing cells so they cannot reset the
-						// run or be persisted into the 72h contributing cache.
-						const clean = sanitizeToToday(merged);
-						// update meta.lastDate
-						const lastDate = clean.length
-							? clean[clean.length - 1]?.date
-							: meta?.lastDate;
-						await writeContribCache(username, clean, {
-							lastDate,
-							lastFullResyncTs: meta?.lastFullResyncTs,
-						});
-						return clean;
-					} catch (err) {
-						// If incremental fetch fails, fall back to returning cached data
-						try {
-							if (process.env.STREAK_DEBUG === "1")
-								console.warn(
-									"streak/fetcher: incremental fetch failed, returning cache",
-									String(err),
-								);
-						} catch {}
-						return cached.days;
-					}
-				}
-			}
-		} catch (e) {
-			try {
-				if (process.env.STREAK_DEBUG === "1")
-					console.warn("streak/fetcher: cache read failed", String(e));
-			} catch {}
-			// fall through to full fetch
-		}
-	}
-
-	// Ensure we have patInfo for GraphQL calls
-	if (!patInfo) throw new Error("no-github-pat");
-
-	const json = await doGraphQL(
-		yearQuery(thisYear),
-		{ login: username, __patKey: patInfo.key },
-		patInfo.token,
-	);
-	try {
-		if (process.env.STREAK_DEBUG === "1") {
-			console.debug(
-				"streak/fetcher: year=%s graphql response keys=%o",
-				thisYear,
-				Object.keys(json || {}),
-			);
-		}
-	} catch {}
-	const user = json?.data?.user;
-	if (!user) {
-		const msg = json?.errors?.[0]?.message ?? "no user data";
-		// Try a scrape fallback before failing outright to keep renderer
-		// deterministic for embeds. Use the public contributions history
-		// (full-year pages so long streaks are not clipped to ~1 year).
-		try {
-			const days = await scrapeContributionsFullHistory(username);
-			if (days.length > 0) {
-				return days;
-			}
-		} catch (scrapeErr) {
-			try {
-				if (process.env.STREAK_DEBUG === "1")
-					console.warn(
-						"streak: public contributions scrape failed",
-						String(scrapeErr),
-					);
-			} catch {}
-		}
-		throw new Error(msg);
-	}
-
-	const createdAt = user.createdAt || null;
-	const contributionYears =
-		user.contributionsCollection?.contributionYears ?? [];
-	let startYear = createdAt ? new Date(createdAt).getUTCFullYear() : thisYear;
-	startYear = Math.max(2005, startYear);
-
-	if (Array.isArray(contributionYears) && contributionYears.length > 0) {
-		const firstContributionYear =
-			Number(contributionYears[contributionYears.length - 1]) || startYear;
-		if (firstContributionYear < startYear) startYear = firstContributionYear;
-	}
-
-	const yearsToRequest: number[] = [];
-	for (let y = startYear; y <= thisYear; y++) yearsToRequest.push(y);
-
-	const days: ContributionDay[] = [];
-	for (const y of yearsToRequest) {
-		const result = await doGraphQL(
-			yearQuery(y),
+	const fetchYear = (year: number): Promise<GraphQLCalendar | null> =>
+		doGraphQL(
+			yearQuery(year),
 			{ login: username, __patKey: patInfo.key },
 			patInfo.token,
 		);
-		try {
-			if (process.env.STREAK_DEBUG === "1") {
-				console.debug(
-					"streak/fetcher: year=%d graphql keys=%o",
-					y,
-					Object.keys(result || {}),
-				);
-			}
-		} catch {}
-		const weeks =
-			result?.data?.user?.contributionsCollection?.contributionCalendar
-				?.weeks ?? [];
-		for (const week of weeks) {
-			for (const d of week.contributionDays ?? []) {
-				days.push({ date: d.date, count: d.contributionCount });
-			}
-		}
-	}
+	const fullResyncMs = resolveTimeoutMs(
+		process.env.STREAK_FULL_RESYNC_MS,
+		72 * 60 * 60 * 1000,
+	);
+	const cached = forceRefresh ? null : await readContribCache(username);
+	const lastFullResyncTs = cached?.meta?.lastFullResyncTs;
+	const now = Date.now();
+	const lastYear = Number(cached?.meta?.lastDate?.slice(0, 4));
+	const incremental =
+		lastFullResyncTs !== undefined &&
+		Number.isFinite(lastFullResyncTs) &&
+		lastFullResyncTs <= now &&
+		now - lastFullResyncTs < fullResyncMs &&
+		lastYear >= 2005 &&
+		lastYear <= thisYear &&
+		Array.isArray(cached?.days) &&
+		cached.days.length > 0;
 
 	const byDate = new Map<string, number>();
-	for (const d of days) byDate.set(d.date, d.count);
-	const merged = Array.from(byDate.entries()).map(([date, count]) => ({
-		date,
-		count,
-	}));
-	merged.sort(byDateAsc);
-	// Drop any future/trailing cells so they cannot reset the run or be
-	// persisted into the 72h contributing cache.
-	const clean = sanitizeToToday(merged);
-	// write full fetch back to cache with full resync metadata
-	try {
-		await writeContribCache(
-			username,
-			clean,
-			{
-				lastDate: clean.length ? clean[clean.length - 1]?.date : undefined,
-				lastFullResyncTs: Date.now(),
-			},
-			259200,
-		);
-	} catch (_) {}
+	const current = await fetchYear(thisYear);
+	if (!incremental && !current?.data?.user) {
+		return scrapeContributionsFullHistory(username);
+	}
+	const startYear = incremental
+		? lastYear
+		: Math.min(
+				accountYear(current?.data?.user?.createdAt, thisYear),
+				...(
+					current?.data?.user?.contributionsCollection?.contributionYears ?? []
+				).filter(
+					(year) => Number.isInteger(year) && year >= 2005 && year <= thisYear,
+				),
+			);
+	const currentDays = calendarDays(current, thisYear);
+	if (incremental) {
+		// Replace fetched years rather than retaining dates from an older snapshot.
+		for (const day of cached.days) {
+			if (day.date < `${startYear}-01-01`) byDate.set(day.date, day.count);
+		}
+	}
+	for (let year = startYear; year <= thisYear; year++) {
+		const days =
+			year === thisYear
+				? currentDays
+				: calendarDays(await fetchYear(year), year);
+		for (const { date, count } of days) byDate.set(date, count);
+	}
+	// On any failed year, the render route can serve its last good SVG. Never
+	// persist or return a partial result as though the fetch had succeeded.
+	const clean = Array.from(byDate, ([date, count]) => ({ date, count })).sort(
+		byDateAsc,
+	);
+	await writeContribCache(username, clean, {
+		lastDate: clean.at(-1)?.date,
+		lastFullResyncTs: incremental ? lastFullResyncTs : Date.now(),
+	});
 	return clean;
 }
