@@ -1,6 +1,8 @@
 import { resolveRealDays } from "./current_streak.ts";
 import type { ContributionDay } from "./types.ts";
 
+const DAY_MS = 24 * 60 * 60 * 1000;
+
 export type Stats = {
 	mode: string;
 	totalContributions: number;
@@ -58,6 +60,12 @@ export function getContributionStats(
 
 	for (const { date, count } of realDays) {
 		totalContributions += count;
+		if (
+			current.length > 0 &&
+			Date.parse(date) - Date.parse(current.end) > DAY_MS
+		) {
+			current = { start: today, end: today, length: 0 };
+		}
 		const excluded = isExcludedDay(date, excludedNormalized);
 		if (count > 0 || (current.length > 0 && excluded)) {
 			current.length = current.length + 1;
@@ -120,6 +128,12 @@ export function getWeeklyContributionStats(
 	for (const week of Object.keys(weeks).sort()) {
 		const count = weeks[week] || 0;
 		stats.totalContributions += count;
+		if (
+			stats.currentStreak.length > 0 &&
+			Date.parse(week) - Date.parse(stats.currentStreak.end) > 7 * DAY_MS
+		) {
+			stats.currentStreak = { start: thisWeek, end: thisWeek, length: 0 };
+		}
 		if (count > 0) {
 			stats.currentStreak.length++;
 			stats.currentStreak.end = week;
