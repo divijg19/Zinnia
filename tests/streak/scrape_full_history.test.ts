@@ -208,7 +208,7 @@ describe("streak fetchContributions scrape full-history (no PAT)", () => {
 		expect(stats.currentStreak.start).toBe("2025-08-16");
 	});
 
-	it("falls back to the trailing bare page when no per-year page is available", async () => {
+	it("rejects an incomplete scrape instead of using the trailing bare page", async () => {
 		const user = uniqueUsername();
 		const active = new Set<string>(daily("2025-08-24", "2026-08-26"));
 		const bare = calendarPage("2025-08-24", "2026-08-26", active);
@@ -218,10 +218,8 @@ describe("streak fetchContributions scrape full-history (no PAT)", () => {
 				const url = String(input);
 				if (url.includes("api.github.com/users/")) {
 					return {
-						ok: false,
-						status: 403,
-						json: async (): Promise<unknown> => ({}),
-						text: async (): Promise<string> => "{}",
+						ok: true,
+						json: async () => ({ created_at: "2025-01-01T00:00:00Z" }),
 					};
 				}
 				if (url.includes("contributions?from=")) {
@@ -241,10 +239,8 @@ describe("streak fetchContributions scrape full-history (no PAT)", () => {
 			}),
 		);
 
-		const days = await fetchContributions(user);
-		expect(days.length).toBeGreaterThan(0);
-		const stats = getContributionStats(days);
-		// Degraded-but-functional: streak from the available trailing window.
-		expect(stats.currentStreak.length).toBeGreaterThan(300);
+		await expect(fetchContributions(user)).rejects.toThrow(
+			"streak calendar unavailable for 2025",
+		);
 	});
 });
