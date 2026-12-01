@@ -120,7 +120,9 @@ function kvKeyFor(service: string, cacheKey: string): string {
 		.update(cacheKey, "utf8")
 		.digest("hex")
 		.slice(0, 24);
-	return `${namespace()}:rc:${service.toLowerCase()}:${digest}`;
+	// Earlier stats and language entries could contain data from a caller's PAT.
+	const scope = service === "stats" || service === "top-langs" ? "public:" : "";
+	return `${namespace()}:rc:${service.toLowerCase()}:${scope}${digest}`;
 }
 
 /**
@@ -481,8 +483,11 @@ export async function renderWithFallback(options: {
 	deadlineMs?: number;
 	/** Bypass a fresh hit without changing the cache identity or fallback. */
 	refresh?: boolean;
+	/** Run independently without reading, sharing or storing cached data. */
+	bypassCache?: boolean;
 }): Promise<RenderOutcome> {
-	const { service, cacheKey, freshSeconds, produce, cached } = options;
+	const { service, cacheKey, freshSeconds, produce, bypassCache } = options;
+	const cached = bypassCache ? null : options.cached;
 	const budgetMs = options.deadlineMs ?? renderBudgetMs(Boolean(cached));
 
 	if (cached && !options.refresh && Date.now() < cached.freshUntilMs) {
@@ -495,19 +500,20 @@ export async function renderWithFallback(options: {
 		};
 	}
 
-	const slot = produceCoalesced(
-		`${service}:${cacheKey}`,
-		produce,
-		async (result) => {
-			await setCachedRender(
-				service,
-				cacheKey,
-				typeof result === "string" ? result : result.svg,
-				freshSeconds,
-			);
-		},
+	const slot = bypassCache
+		? null
+		: produceCoalesced(`${service}:${cacheKey}`, produce, async (result) => {
+				await setCachedRender(
+					service,
+					cacheKey,
+					typeof result === "string" ? result : result.svg,
+					freshSeconds,
+				);
+			});
+	const { settled, dispose } = withDeadline(
+		slot ? slot.promise : produce(),
+		budgetMs,
 	);
-	const { settled, dispose } = withDeadline(slot.promise, budgetMs);
 
 	try {
 		const produced = await settled;
@@ -525,7 +531,7 @@ export async function renderWithFallback(options: {
 		// `settled` is a race participant, so its later settlement - including
 		// rejection - is already handled and cannot surface as an unhandled
 		// rejection here.
-		if (err instanceof RenderDeadlineError) {
+		if (slot && err instanceof RenderDeadlineError) {
 			// A producer that never settles would otherwise hold its coalescing
 			// slot forever: every later request would join the hung attempt and be
 			// served the same stale card, with no path back to a real render.

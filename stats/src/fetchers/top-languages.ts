@@ -28,8 +28,7 @@ const fetcher = (variables: Variables, token?: string) => {
 			query: `
       query userInfo($login: String!) {
         user(login: $login) {
-          # fetch only owner repos & not forks
-          repositories(ownerAffiliations: OWNER, isFork: false, first: 100) {
+          repositories(ownerAffiliations: OWNER, privacy: PUBLIC, isFork: false, first: 100) {
             nodes {
               name
               languages(first: 10, orderBy: {field: SIZE, direction: DESC}) {
@@ -57,15 +56,16 @@ export const fetchTopLanguages = async (
 	exclude_repo: string[] = [],
 	size_weight = 1,
 	count_weight = 0,
+	requestToken?: string,
 ): Promise<LangAccumulator> => {
 	if (!username) {
 		throw new MissingParamError(["username"]);
 	}
 
-	const res = await retryer(fetcher, { login: username });
+	const res = await retryer(fetcher, { login: username }, 0, requestToken);
 
 	if (res?.data?.errors) {
-		logger.error(res.data.errors);
+		if (!requestToken) logger.error(res.data.errors);
 		const firstError = res.data.errors[0];
 		if (firstError?.type === "NOT_FOUND") {
 			throw new CustomError(

@@ -137,6 +137,7 @@ for (const route of ROUTES) {
 	describe(`${route.label} wrapper reliability`, () => {
 		afterEach(() => {
 			delete process.env.PAT_1;
+			vi.unstubAllEnvs();
 			vi.resetModules();
 		});
 
@@ -152,56 +153,143 @@ for (const route of ROUTES) {
 			expect(res._headers.get("content-type") ?? "").toContain("image/svg");
 		});
 
-		it("does not leak a request token into subsequent requests", async () => {
+		it("uses the public cache and keeps deployment PAT precedence", async () => {
 			const saved = snapshotPatEnv();
 			try {
+				// A sparse deployment pool no longer needs a temporary PAT_1 mirror.
+				process.env.PAT_3 = "deployment-token";
+				vi.stubEnv("RENDER_CACHE", "1");
 				const handler = await route.load();
-				const req = makeReq(route.url);
-				Object.assign(req.headers, { authorization: "Bearer BADTOKEN" });
-				const res = makeRes();
-				await handler(req, res);
-
-				expect(res._status()).toBe(200);
-				expect(process.env.PAT_1).toBeUndefined();
-			} finally {
-				restorePatEnv(saved);
-			}
-		});
-
-		it("preserves a pre-existing PAT_1 across requests", async () => {
-			const saved = snapshotPatEnv();
-			try {
-				process.env.PAT_1 = "ghp_original";
-				const handler = await route.load();
+				const fetcher = await route.fetcherModule();
+				const fetchData = required(
+					fetcher[route.fetchExport],
+					route.fetchExport,
+				);
+				fetchData.mockClear();
 				const req = makeReq(route.url);
 				Object.assign(req.headers, { authorization: "Bearer OTHERTOKEN" });
-				await handler(req, makeRes());
+				const first = makeRes();
+				await handler(req, first);
+				const second = makeRes();
+				await handler(makeReq(route.url), second);
 
-				expect(process.env.PAT_1).toBe("ghp_original");
+				expect(fetchData).toHaveBeenCalledTimes(1);
+				expect(fetchData.mock.calls[0]?.at(-1)).toBeUndefined();
+				expect(first._headers.get("cache-control")).toContain("public");
+				expect(second._headers.get("x-cache-status")).toBe("hit");
+				expect(process.env.PAT_1).toBeUndefined();
 			} finally {
 				restorePatEnv(saved);
 			}
 		});
 
-		it("exposes the request token to fetchers during handling", async () => {
+		it("keeps overlapping request credentials out of shared render state", async () => {
 			const saved = snapshotPatEnv();
 			try {
+				vi.stubEnv("RENDER_CACHE", "1");
 				const fetcher = await route.fetcherModule();
-				let seen: string | undefined;
-				vi.mocked(
-					required(fetcher[route.fetchExport], route.fetchExport),
-				).mockImplementationOnce(async () => {
-					seen = process.env.PAT_1;
-					return route.service === "stats" ? STATS_FIXTURE : TOPLANGS_FIXTURE;
+				const seen: unknown[] = [];
+				const candidate =
+					route.service === "stats" ? STATS_FIXTURE : TOPLANGS_FIXTURE;
+				const release = Promise.withResolvers<void>();
+				const started = Promise.withResolvers<void>();
+				const fetchData = required(
+					fetcher[route.fetchExport],
+					route.fetchExport,
+				);
+				fetchData.mockImplementationOnce(async (...args: unknown[]) => {
+					seen.push(args.at(-1));
+					started.resolve();
+					await release.promise;
+					return candidate;
+				});
+				fetchData.mockImplementationOnce(async (...args: unknown[]) => {
+					seen.push(args.at(-1));
+					return candidate;
 				});
 				const handler = await route.load();
-				const req = makeReq(route.url);
-				Object.assign(req.headers, { authorization: "Bearer BADTOKEN" });
-				await handler(req, makeRes());
+				const first = makeRes();
+				const second = makeRes();
+				const firstReq = makeReq(route.url);
+				Object.assign(firstReq.headers, {
+					authorization: "Bearer first-token",
+				});
+				const secondReq = makeReq(route.url);
+				Object.assign(secondReq.headers, { "x-github-token": "second-token" });
+				const pending = handler(firstReq, first);
+				try {
+					await Promise.race([started.promise, pending]);
+					await handler(secondReq, second);
+				} finally {
+					release.resolve();
+					await pending;
+				}
 
-				expect(seen).toBe("BADTOKEN");
+				expect(seen).toEqual(["first-token", "second-token"]);
+				expect(first._headers.get("cache-control")).toBe("private, no-store");
+				expect(second._headers.get("cache-control")).toBe("private, no-store");
 				expect(process.env.PAT_1).toBeUndefined();
+				const anonymous = makeRes();
+				await handler(makeReq(route.url), anonymous);
+				expect(anonymous._body()).toContain(
+					`ZINNIA_ERR:${route.rateLimitCode}`,
+				);
+
+				// A request PAT also bypasses existing public entries.
+				const { renderCacheKey, setCachedRender } = await import(
+					"../../lib/render-cache.js"
+				);
+				await setCachedRender(
+					route.service,
+					renderCacheKey(new URL(route.url, "http://localhost")),
+					"<svg>previous public render</svg>",
+					60,
+				);
+				const authenticated = makeRes();
+				await handler(secondReq, authenticated);
+				expect(authenticated._body()).toContain(route.rendered);
+				expect(authenticated._headers.get("cache-control")).toBe(
+					"private, no-store",
+				);
 			} finally {
+				restorePatEnv(saved);
+			}
+		});
+
+		it("keeps caller-authenticated errors private and redacts the token", async () => {
+			const saved = snapshotPatEnv();
+			const log = vi.spyOn(console, "error").mockImplementation(() => {});
+			try {
+				const fetcher = await route.fetcherModule();
+				const failure = new Error("upstream rejected fake-request-secret");
+				required(fetcher[route.fetchExport], route.fetchExport)
+					.mockRejectedValueOnce(failure)
+					.mockRejectedValueOnce(failure);
+				const handler = await route.load();
+				const headers = { authorization: "Bearer fake-request-secret" };
+				const res = makeRes();
+				await handler(
+					makeShimReq(route.url, headers) as unknown as VercelRequest,
+					res,
+				);
+				expect(res._headers.get("cache-control")).toBe("private, no-store");
+				expect(res._body()).toContain(`ZINNIA_ERR:${route.internalCode}`);
+				expect(JSON.stringify(log.mock.calls)).not.toContain(
+					"fake-request-secret",
+				);
+
+				const debug = makeRes();
+				await handler(
+					makeShimReq(
+						`${route.url}&debug=1`,
+						headers,
+					) as unknown as VercelRequest,
+					debug,
+				);
+				expect(JSON.parse(debug._body()).error).toContain("[REDACTED]");
+				expect(debug._body()).not.toContain("fake-request-secret");
+			} finally {
+				log.mockRestore();
 				restorePatEnv(saved);
 			}
 		});

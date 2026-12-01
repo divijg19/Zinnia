@@ -63,7 +63,7 @@ try {
 } catch {}
 
 const GRAPHQL_REPOS_FIELD = `
-  repositories(first: 100, ownerAffiliations: OWNER, orderBy: {direction: DESC, field: STARGAZERS}, after: $after) {
+  repositories(first: 100, ownerAffiliations: OWNER, privacy: PUBLIC, orderBy: {direction: DESC, field: STARGAZERS}, after: $after) {
     totalCount
     nodes {
       name
@@ -142,12 +142,14 @@ const statsFetcher = async ({
 	includeDiscussions,
 	includeDiscussionsAnswers,
 	startTime,
+	requestToken,
 }: {
 	username: string;
 	includeMergedPullRequests: boolean;
 	includeDiscussions: boolean;
 	includeDiscussionsAnswers: boolean;
 	startTime?: string;
+	requestToken?: string;
 }) => {
 	let aggregated: GraphQLAxiosResponse | null = null;
 	let hasNextPage = true;
@@ -167,6 +169,8 @@ const statsFetcher = async ({
 		const res = (await retryer(
 			fetcher,
 			variables as Record<string, unknown>,
+			0,
+			requestToken,
 		)) as GraphQLAxiosResponse;
 
 		if (res.data?.errors) {
@@ -211,7 +215,10 @@ const statsFetcher = async ({
 	return aggregated;
 };
 
-const totalCommitsFetcher = async (username: string): Promise<number> => {
+const totalCommitsFetcher = async (
+	username: string,
+	requestToken?: string,
+): Promise<number> => {
 	if (!GITHUB_USERNAME_REGEX.test(username)) {
 		logger.log("Invalid username provided.");
 		throw new Error("Invalid username provided.");
@@ -246,13 +253,16 @@ const totalCommitsFetcher = async (username: string): Promise<number> => {
 
 	let res: { data?: { total_count: number } } | undefined;
 	try {
-		res = (await retryer(fetchTotalCommits, {
-			login: username,
-		} as unknown as Record<string, unknown>)) as unknown as {
+		res = (await retryer(
+			fetchTotalCommits,
+			{ login: username },
+			0,
+			requestToken,
+		)) as unknown as {
 			data?: { total_count: number };
 		};
 	} catch (err) {
-		logger.log(err);
+		if (!requestToken) logger.log(err);
 		throw new Error(String(err));
 	}
 
@@ -276,6 +286,7 @@ const fetchStats = async (
 	include_discussions = false,
 	include_discussions_answers = false,
 	commits_year?: number,
+	requestToken?: string,
 ): Promise<StatsData> => {
 	if (!username) {
 		throw new MissingParamError(["username"]);
@@ -302,10 +313,11 @@ const fetchStats = async (
 		includeDiscussions: include_discussions,
 		includeDiscussionsAnswers: include_discussions_answers,
 		startTime: commits_year ? `${commits_year}-01-01T00:00:00Z` : undefined,
+		requestToken,
 	});
 
 	if (res?.data?.errors) {
-		logger.error(res.data.errors);
+		if (!requestToken) logger.error(res.data.errors);
 		const firstErr = res.data.errors[0];
 		if (firstErr?.type === "NOT_FOUND") {
 			throw new CustomError(
@@ -340,7 +352,7 @@ const fetchStats = async (
 	stats.name = user.name ?? user.login ?? "";
 
 	if (include_all_commits) {
-		stats.totalCommits = await totalCommitsFetcher(username);
+		stats.totalCommits = await totalCommitsFetcher(username, requestToken);
 	} else {
 		stats.totalCommits = user.commits?.totalCommitContributions ?? 0;
 	}

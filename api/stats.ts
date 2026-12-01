@@ -11,7 +11,7 @@ const cardHandler = createCardHandler({
 	internalCode: "STATS_INTERNAL",
 	cacheEnvKeys: ["STATS_CACHE_SECONDS", "CACHE_SECONDS"],
 	cacheFallbackSeconds: 86400,
-	fetchData: async (username, url) => {
+	fetchData: async (username, url, requestToken) => {
 		const include_all_commits = parseBoolean(
 			url.searchParams.get("include_all_commits") ?? undefined,
 		);
@@ -39,6 +39,7 @@ const cardHandler = createCardHandler({
 				Boolean(include_discussions),
 				Boolean(include_discussions_answers),
 				typeof commits_year === "number" ? Math.trunc(commits_year) : undefined,
+				requestToken,
 			),
 			include_all_commits: Boolean(include_all_commits),
 			commits_year:
