@@ -29,7 +29,7 @@ import {
 	ttlForOutcome,
 } from "../lib/render-cache.js";
 import { getGithubPATForService } from "../lib/tokens.js";
-import { resolveCacheSeconds, sendSuccessSvg } from "./_utils.js";
+import { resolveCachePolicy, sendSuccessSvg } from "./_utils.js";
 
 // Ensure static renderer exists before importing to provide a clear error
 // renderer will be loaded on-demand per request to ensure errors are visible
@@ -312,7 +312,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
 			// Presence only, never the value — safe to echo in ?debug=1.
 			patConfigured: Boolean(getGithubPATForService("trophy")),
 		};
-		const cacheSeconds = resolveCacheSeconds(
+		const { freshSeconds, responseSeconds: cacheSeconds } = resolveCachePolicy(
 			url,
 			["TROPHY_CACHE_SECONDS", "CACHE_SECONDS"],
 			86400,
@@ -326,7 +326,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
 		const outcome = await renderWithFallback({
 			service: "trophy",
 			cacheKey,
-			freshSeconds: cacheSeconds,
+			freshSeconds,
 			cached,
 			refresh: shouldRefreshRender(url, cached),
 			// The budget bounds the whole response, so the time already spent

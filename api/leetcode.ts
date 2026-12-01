@@ -18,7 +18,7 @@ import { importByPath } from "../lib/loader/index.js";
 import {
 	filterThemeParam,
 	isValidUsername,
-	resolveCacheSeconds,
+	resolveCachePolicy,
 	safeUrl,
 } from "../lib/params.js";
 import {
@@ -196,7 +196,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
 			}
 		}
 
-		const cacheSeconds = resolveCacheSeconds(
+		const { freshSeconds, responseSeconds: cacheSeconds } = resolveCachePolicy(
 			url,
 			["LEETCODE_CACHE_SECONDS", "CACHE_SECONDS"],
 			86400,
@@ -210,7 +210,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
 		const outcome = await renderWithFallback({
 			service: "leetcode",
 			cacheKey,
-			freshSeconds: cacheSeconds,
+			freshSeconds,
 			cached,
 			refresh: shouldRefreshRender(url, cached),
 			deadlineMs: remainingRenderBudget(t0, Boolean(cached)),

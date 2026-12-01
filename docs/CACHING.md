@@ -6,7 +6,8 @@ document is about how they interact and what breaks when they do not.
 
 ## The TTL
 
-`?cache=` (seconds) wins, then the service override, then the global fallback:
+For response headers, `?cache=` (seconds) wins, then the service override,
+then the global fallback:
 
 ```
 ?cache= → STATS_CACHE_SECONDS / TOP_LANGS_CACHE_SECONDS / STREAK_CACHE_SECONDS
@@ -15,7 +16,10 @@ document is about how they interact and what breaks when they do not.
 ```
 
 `?cache=` is clamped to `0–604800`; a `0` or unparseable value falls back to
-the base. Error and fallback responses use short, transient caching:
+the base. Shared renders use the service or global default for stored
+freshness regardless of the request override. A render-cache hit caps
+`max-age` and `s-maxage` at the whole seconds of stored freshness remaining.
+Error and fallback responses use short, transient caching:
 `no-store` on the debug JSON, at least 60s on a fallback, and at most an hour
 on a fallback body, so an out-of-date card cannot be pinned downstream.
 

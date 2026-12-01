@@ -8,6 +8,8 @@ import {
 
 import { themes } from "./themes/registry.js";
 
+export { resolveCachePolicy } from "./canonical/http_cache.js";
+
 export const isValidUsername = _isValidUsername;
 export const getUsername = _getUsername;
 export const resolveCacheSeconds = _resolveCacheSeconds;

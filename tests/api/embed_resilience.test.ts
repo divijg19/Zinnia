@@ -241,21 +241,29 @@ describe("card route render cache", () => {
 		expect(headerValue(res, "x-cache-status")).toBe("transient");
 	});
 
-	it("serves a fresh cached card without a PAT at full freshness", async () => {
-		const { handler, rc } = await load();
-		await rc.setCachedRender(
-			"stats",
-			cacheKeyFor(rc),
-			"<svg>PREVIOUS</svg>",
-			3600,
-		);
-		delete process.env.PAT_1;
+	it("serves a fresh cached card without a PAT at remaining freshness", async () => {
+		const now = vi.spyOn(Date, "now").mockReturnValue(10_000);
+		try {
+			const { handler, rc } = await load();
+			await rc.setCachedRender(
+				"stats",
+				cacheKeyFor(rc),
+				"<svg>PREVIOUS</svg>",
+				3600,
+			);
+			delete process.env.PAT_1;
+			now.mockReturnValue(11_000);
 
-		const res = await call(handler);
+			const res = await call(handler);
 
-		expect(res._body()).toContain("PREVIOUS");
-		expect(headerValue(res, "x-cache-status")).toBe("hit");
-		expect(headerValue(res, "cache-control")).toContain("max-age=86400");
+			expect(res._body()).toContain("PREVIOUS");
+			expect(headerValue(res, "x-cache-status")).toBe("hit");
+			expect(headerValue(res, "cache-control")).toContain(
+				"max-age=3599, s-maxage=3599",
+			);
+		} finally {
+			now.mockRestore();
+		}
 	});
 });
 
