@@ -283,10 +283,12 @@ export function getCacheAdapterForService(service: string): CacheAdapter {
 export function sendSuccessSvg(
 	res: ResponseWriter,
 	body: string,
-	cacheSeconds: number,
+	cacheSeconds: number | null,
 ): unknown {
 	setSvgHeaders(res);
-	setCacheHeaders(res, cacheSeconds);
+	if (cacheSeconds === null)
+		res.setHeader("Cache-Control", "private, no-store");
+	else setCacheHeaders(res, cacheSeconds);
 	setEtagAndAlwaysSend200(res, body);
 	res.status(200);
 	return res.send(body);

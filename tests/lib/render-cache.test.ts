@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 // The suite-wide setup disables the render cache so route tests always exercise
@@ -477,6 +478,36 @@ describe("renderWithFallback", () => {
 		expect(kv.calls.some((c) => c[0] === "SET")).toBe(true);
 		expect(kv.calls.some((c) => c[0] === "GET")).toBe(true);
 	});
+
+	it.each(["stats", "top-langs"])(
+		"ignores legacy KV renders for %s",
+		async (service) => {
+			const kv = fakeKv();
+			vi.stubGlobal("fetch", kv.impl);
+			process.env.UPSTASH_REST_URL = KV_URL;
+			process.env.UPSTASH_REST_TOKEN = "token";
+
+			const cacheKey = `/api/${service}?username=heidi`;
+			const namespace = (
+				process.env.PAT_STORE_NAMESPACE || "zinnia"
+			).toLowerCase();
+			const digest = createHash("sha1")
+				.update(cacheKey)
+				.digest("hex")
+				.slice(0, 24);
+			kv.store.set(
+				`${namespace}:rc:${service}:${digest}`,
+				JSON.stringify({
+					v: 1,
+					ts: Date.now(),
+					fresh: 600,
+					svg: "<svg>legacy</svg>",
+				}),
+			);
+
+			expect(await getCachedRender(service, cacheKey)).toBeNull();
+		},
+	);
 
 	it("degrades to fetching when KV is unreachable", async () => {
 		vi.stubGlobal("fetch", async () => new Response("nope", { status: 500 }));

@@ -20,7 +20,7 @@ const cardHandler = createCardHandler({
 	internalCode: "TOP_LANGS_INTERNAL",
 	cacheEnvKeys: ["TOP_LANGS_CACHE_SECONDS", "CACHE_SECONDS"],
 	cacheFallbackSeconds: 86400,
-	fetchData: async (username, url) => {
+	fetchData: async (username, url, requestToken) => {
 		const exclude_repo = parseArray(
 			url.searchParams.get("exclude_repo") ?? undefined,
 		);
@@ -35,6 +35,7 @@ const cardHandler = createCardHandler({
 			exclude_repo,
 			typeof size_weight === "number" ? size_weight : 1,
 			typeof count_weight === "number" ? count_weight : 0,
+			requestToken,
 		);
 	},
 	prepareRender: (url, diag) => {

@@ -32,9 +32,10 @@ Each service prefers its own token and falls back to global rotation
 | trophy           | `PAT_3`   |
 | streak           | `PAT_4`   |
 
-`PAT_1` is seeded automatically from `GITHUB_TOKEN` and the other common
-aliases, and from an `Authorization` or `x-github-token` request header. See
-`lib/env.ts` and `seedServicePat`.
+`PAT_1` is seeded at startup from `GITHUB_TOKEN` or another supported alias
+when unset. If no deployment PAT is configured, stats and top-languages
+accept a token from the `Authorization` or `x-github-token` request header.
+That token is used only for the request, and its response is not cached.
 
 Exhausted tokens are skipped. A rate-limited key is set aside for 60s and an
 auth failure for 300s; both windows are hardcoded in
