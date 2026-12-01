@@ -10,6 +10,11 @@ Ported from [DenverCoder1/github-readme-streak-stats](https://github.com/DenverC
 
 Data comes from the GitHub GraphQL API when a `PAT_*` is configured, with a public-contributions scrape as the fallback. `STREAK_FETCH_TIMEOUT_MS` bounds both (default 6000ms). Responses are cached under `STREAK_CACHE_SECONDS` (fallback `86400`) and follow the always-200 plus ETag contract.
 
+The contribution cache supports incremental updates for 72 hours after a
+successful full GraphQL fetch (`STREAK_FULL_RESYNC_MS` overrides the interval).
+A missing year fails the refresh so the route can serve the last good SVG
+when available. A trailing-year scrape alone cannot verify full history.
+
 ## Parameters
 
 `theme`, `mode` (`daily` or `weekly`), `locale`, `date_format`, `exclude_days`, `card_width`, `disable_animations`, and the color overrides. Theme names normalize `_` to `-`; on a collision the first registered name wins.
