@@ -21,6 +21,10 @@ when available. A trailing-year scrape alone cannot verify full history.
 
 `?type=png` renders through `sharp`. When conversion is unavailable the route serves the SVG instead.
 
+`?force_refresh=1` requests a full contribution fetch even when a rendered
+card is cached. The scheduled embed warmer bypasses rendered SVGs when a
+refresh is due but still uses incremental contribution updates when eligible.
+
 ## Themes
 
 `lib/themes/registry.ts` is the source of truth for themes. Run `bun run demo:dev` to preview them.

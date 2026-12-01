@@ -137,7 +137,7 @@ describe("api/streak local-render error caching guard", () => {
 	});
 });
 
-describe("api/streak filesystem-cache fallback is a real render", () => {
+describe("api/streak filesystem-cache fallback", () => {
 	let cacheDir: string;
 
 	beforeEach(() => {
@@ -164,7 +164,7 @@ describe("api/streak filesystem-cache fallback is a real render", () => {
 		process.env.RENDER_CACHE = "0";
 	});
 
-	it("serves the cached body and promotes it into the render cache", async () => {
+	it("serves the cached body without promoting it into the render cache", async () => {
 		const cachedSvg = "<svg>FS-CACHED-CARD</svg>";
 		const user = uniqueUser();
 		const { getCacheAdapterForService } = await import(
@@ -186,7 +186,7 @@ describe("api/streak filesystem-cache fallback is a real render", () => {
 		expect(res._status()).toBe(200);
 		expect(headerValue(res, "ETag")).toMatch(/^"[0-9a-f]+"$/);
 
-		// ...and it becomes available to every other instance.
+		expect(headerValue(res, "X-Cache-Status")).toBe("fallback");
 		const { getCachedRender, renderCacheKey } = await import(
 			"../../lib/render-cache.js"
 		);
@@ -194,8 +194,58 @@ describe("api/streak filesystem-cache fallback is a real render", () => {
 			"streak",
 			renderCacheKey(new URL(`http://localhost/api/streak?user=${user}`)),
 		);
-		expect(promoted?.svg).toBe(cachedSvg);
+		expect(promoted).toBeNull();
 	});
+
+	it.each([
+		["&_refresh=1&_cb=probe", false],
+		["&force_refresh=true", true],
+	])(
+		"bypasses cached SVGs for %s, retaining them as fallback",
+		async (query, force) => {
+			const user = uniqueUser();
+			const path = `/api/streak?user=${user}`;
+			const cachedSvg = "<svg>FS-CACHED-CARD</svg>";
+			const { getCacheAdapterForService } = await import(
+				"../../lib/canonical/http_cache.js"
+			);
+			const { getCachedRender, renderCacheKey, setCachedRender } = await import(
+				"../../lib/render-cache.js"
+			);
+			await getCacheAdapterForService("streak").set(
+				`streak:local:${user}:${JSON.stringify({ user })}`,
+				cachedSvg,
+				3600,
+			);
+			const renderForUser = vi.fn(async () => ({
+				status: 500,
+				body: "<svg>error</svg>",
+				contentType: "image/svg+xml",
+			}));
+			loaderMocks.importByPath.mockResolvedValue({ renderForUser });
+			const handler = await importHandler();
+			const res = makeRes();
+			const key = renderCacheKey(new URL(path, "http://localhost"));
+			if (force) await setCachedRender("streak", key, "<svg>OUTER</svg>", 3600);
+			await handler(makeReq(`${path}${query}`), res);
+
+			expect(renderForUser).toHaveBeenCalledWith(
+				user,
+				force
+					? { user, _refresh: "1", force_refresh: "1" }
+					: { user, _refresh: "1" },
+			);
+			expect(headerValue(res, "X-Cache-Status")).toBe(
+				force ? "stale" : "fallback",
+			);
+			expect(res.send).toHaveBeenCalledWith(
+				force ? "<svg>OUTER</svg>" : cachedSvg,
+			);
+			expect((await getCachedRender("streak", key))?.svg).toBe(
+				force ? "<svg>OUTER</svg>" : undefined,
+			);
+		},
+	);
 
 	it("still prefers a render-cache card over a stale filesystem card", async () => {
 		const user = uniqueUser();
