@@ -30,19 +30,22 @@ bun run warm --base https://YOUR-DEPLOYMENT.vercel.app
 Re-requests every card with a CDN cache-buster and `_refresh=1`. The origin
 refreshes an existing render when it is at least five hours old, retaining the
 previous body if the refresh fails. An earlier request remains a cache hit.
-The warmer rejects a stale response rather than reporting a failed refresh as
-success. With the six-hour schedule, successful refreshes keep the render
-cache inside its freshness window.
+The warmer reports `already fresh` for a render-cache hit and `rendered` for a
+successful miss. A stale or fallback card is still useful to readers, but it
+fails warming. Missing or unknown cache status also fails warming because it
+cannot verify the outcome. With the six-hour schedule, successful refreshes
+keep the render cache inside its freshness window.
 
 The difference is visible. Measured against the live deployment, the same card
 answers in **7.7s cold and 0.6s warm**. The cold number is what a visitor
 sees when the cache has expired, and a cold render that runs long is not a
 slow card - it is a broken image on the profile page.
 
-The warmer asserts the same contract as the smoke check and exits non-zero
-when a card breaks it, so it doubles as a health check. It retries a failing
-card once, because the first request after an idle period pays the platform's
-cold start rather than exposing a slow card.
+The warmer allows **8.5s per attempt** by default. That covers the 7s server
+ceiling for a cold render plus the measured platform overhead while staying
+below Camo's timeout. It retries a failing card twice by default and prints
+failed attempts even if a later attempt succeeds. Override the budget with
+`--budget` (milliseconds).
 
 ## The smoke check
 
@@ -50,12 +53,13 @@ cold start rather than exposing a slow card.
 bun run embed:smoke --base https://YOUR-DEPLOYMENT.vercel.app --cold --budget 5000
 ```
 
-Renders every card in the manifest with a unique query string and checks the
-status, the media type, the `ETag`, a cacheable `Cache-Control`, and a
-structurally renderable `<svg>` with intrinsic `width`/`height`/`viewBox`, a
+Requests every card in the manifest and checks the status, the media type, the
+`ETag`, a cacheable `Cache-Control`, and a structurally renderable `<svg>`
+with intrinsic `width`/`height`/`viewBox`, a
 brace-balanced stylesheet and no element hidden behind an animation. It fails
-when any response exceeds the budget: an endpoint that answers 200 in 9s is
-still a blank embed, because Camo stops waiting at 10s.
+when any response exceeds the **5s** default serving budget, leaving headroom
+for Camo. `--cold` adds a unique CDN cache-buster without invalidating the
+origin's render cache or asking it to refresh.
 
 Note that GitHub Camo caches each card for its `max-age`, so a newly
 deployed fix does not reach a browser that already holds the old copy. Purge
@@ -75,9 +79,9 @@ longer describes reality.
 ## The schedule
 
 `.github/workflows/embeds.yml` runs all three every six hours against the
-production origin: the manifest check, the warmer and the smoke check. A card
-that breaks the contract therefore fails a workflow instead of a profile
-page.
+production origin: the manifest check, the warmer and the smoke check. Smoke
+still runs after a warm failure to show whether the cards can be served. A
+passing smoke check does not clear a warm failure.
 
 The pull request pipeline runs the manifest check and the contract suite
 (`tests/api/embed_manifest.test.ts`), which needs neither a deployment nor a
