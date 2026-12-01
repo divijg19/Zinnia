@@ -17,6 +17,7 @@ embedded.
 ```json
 {
 	"baseUrl": "https://YOUR-DEPLOYMENT.vercel.app",
+	"profile": "YOUR-NAME/YOUR-NAME",
 	"embeds": [{ "name": "stats", "path": "/api/stats?username=…" }]
 }
 ```
@@ -75,6 +76,8 @@ Compares the manifest with the README of the profile repository and fails
 when they drift: a card that is embedded but not in the manifest is never
 warmed, and a card in the manifest that nobody embeds means the manifest no
 longer describes reality.
+The repository comes from `profile`; `ref` is optional and defaults to
+`main`. Use `--profile OWNER/REPO` and `--ref REF` to override them.
 
 ## The schedule
 
@@ -82,6 +85,9 @@ longer describes reality.
 production origin: the manifest check, the warmer and the smoke check. Smoke
 still runs after a warm failure to show whether the cards can be served. A
 passing smoke check does not clear a warm failure.
+Warm and smoke default to the manifest origin. A manual dispatch or reusable
+workflow caller can supply `base` to probe a preview; parity still checks the
+production URLs in the configured profile README.
 
 The pull request pipeline runs the manifest check and the contract suite
 (`tests/api/embed_manifest.test.ts`), which needs neither a deployment nor a
@@ -99,7 +105,8 @@ deployed, not by a shared one:
 />
 ```
 
-- `username` identifies the account. `?user=` works too.
+- `username` identifies the account. `?user=` also works for stats, top
+  languages, streak, and trophy.
 - `theme` takes a name from the [theme registry](THEMES.md).
 - `?debug=1` returns JSON diagnostics instead of an image - see
   [the response contract](RESPONSE-CONTRACT.md).
@@ -107,5 +114,5 @@ deployed, not by a shared one:
 ## After a fork
 
 `config/embeds.json` still points at the instance it was written for. Set its
-`baseUrl` to your deployment and its `username` to yours, or the warmer, the
-smoke check and the manifest check keep verifying someone else's cards.
+`baseUrl` to your deployment, `profile` to the public repository containing your
+profile README, and the card usernames to yours.
