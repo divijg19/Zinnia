@@ -105,8 +105,8 @@ export type RenderedSvg =
 	| string
 	| { svg: string; headers?: Record<string, string> };
 
-/** Raised when a producer outlives its deadline. Never escapes this module. */
-class RenderDeadlineError extends Error {
+/** Raised when a producer outlives its deadline. */
+export class RenderDeadlineError extends Error {
 	constructor(readonly budgetMs: number) {
 		super(`render deadline exceeded after ${budgetMs}ms`);
 		this.name = "RenderDeadlineError";

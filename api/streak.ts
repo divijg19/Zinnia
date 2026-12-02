@@ -4,11 +4,7 @@ import {
 	renderFallbackSvg,
 } from "../lib/canonical/fallback-card.js";
 import { getDebugFlag, newDiag, sendDebugJson } from "../lib/debug.js";
-import {
-	handleRouteError,
-	sendErrorSvg,
-	validationFailure,
-} from "../lib/errors.js";
+import { handleRouteError, validationFailure } from "../lib/errors.js";
 import {
 	importByPath,
 	invokePossibleRequestHandler,
@@ -19,6 +15,7 @@ import { getUsername, safeUrl } from "../lib/params.js";
 import {
 	getCachedRender,
 	markCacheStatus,
+	RenderDeadlineError,
 	remainingRenderBudget,
 	renderCacheKey,
 	STALE_SERVE_SECONDS,
@@ -27,6 +24,16 @@ import {
 	ttlForCacheHit,
 	withDeadline,
 } from "../lib/render-cache.js";
+import {
+	getCacheAdapterForService,
+	resolveCachePolicy,
+	sendFallbackSvg,
+	sendShortSvg,
+	sendSuccessSvg,
+	setCacheHeaders,
+	setEtagAndAlwaysSend200,
+	setShortCacheHeaders,
+} from "./_utils.js";
 
 // renderer will be loaded from an API-local build folder at runtime; fall back to
 // package src/dist during development. We dynamically import to avoid static
@@ -34,7 +41,12 @@ import {
 type StreakRenderer = (
 	user: string,
 	params: Record<string, string>,
-) => Promise<{ status?: number; body: string | Buffer; contentType: string }>;
+) => Promise<{
+	status?: number;
+	body: string | Buffer;
+	contentType: string;
+	fallbackRenderer?: string;
+}>;
 let _renderForUser: StreakRenderer | undefined;
 
 async function loadStreakRenderer(): Promise<StreakRenderer> {
@@ -98,12 +110,15 @@ async function loadStreakRenderer(): Promise<StreakRenderer> {
 						);
 						if (result && typeof (result as any).text === "function") {
 							const webRes = result as Response;
-							const body = await webRes.text();
+							const contentType =
+								webRes.headers.get("content-type") || "image/svg+xml";
 							return {
 								status: webRes.status || 200,
-								body: String(body),
-								contentType:
-									webRes.headers.get("content-type") || "image/svg+xml",
+								body:
+									contentType === "image/png"
+										? Buffer.from(await webRes.arrayBuffer())
+										: await webRes.text(),
+								contentType,
 							};
 						}
 						// If handler returned something else, normalize
@@ -198,8 +213,12 @@ async function loadStreakRenderer(): Promise<StreakRenderer> {
 		} catch {}
 
 		_renderForUser = async (user: string) => {
-			const { svg } = await renderStreakFallback(user);
-			return { status: 200, body: svg, contentType: "image/svg+xml" };
+			const { svg, renderer } = await renderStreakFallback(user);
+			return {
+				body: svg,
+				contentType: "image/svg+xml",
+				fallbackRenderer: renderer,
+			};
 		};
 		return _renderForUser;
 	}
@@ -217,126 +236,44 @@ async function renderStreakFallback(user: string) {
 	}
 }
 
-import {
-	getCacheAdapterForService,
-	resolveCachePolicy,
-	sendFallbackSvg,
-	sendShortSvg,
-	sendSuccessSvg,
-	setCacheHeaders,
-	setEtagAndAlwaysSend200,
-	setShortCacheHeaders,
-	setSvgHeaders,
-} from "./_utils.js";
+type StreakRenderResult =
+	| { kind: "svg"; svg: string }
+	| { kind: "degraded"; svg: string; renderer?: string }
+	| {
+			kind: "alternate";
+			contentType: "image/png" | "application/json";
+			body: string | Buffer;
+			status: number;
+	  };
 
-/**
- * Produce a streak response into `res`, which may be a recorder rather than the
- * live response. The caller decides whether to serve the result, cache it, or
- * replace it with the last known good render.
- */
 async function produceStreak(
-	req: VercelRequest,
-	res: VercelResponse,
 	url: URL,
 	user: string,
-	cacheSeconds: number,
-	writeLocal: (svg: string) => Promise<void>,
-): Promise<unknown> {
-	try {
-		const paramsObj = Object.fromEntries(url.searchParams);
-		const renderer = await loadStreakRenderer();
-
-		// The compiled renderer takes `(username, params)`. The loader
-		// normalizes the module shapes around it, so the call has one form.
-		// A renderer that answers with a parser error is caught by the
-		// defensive check below, which falls back to the canonical card.
-		const out = await renderer(user, paramsObj);
-
-		// Defensive: some renderer bundles may embed textual error SVGs
-		// when an internal parser fails (example: "Expected NAME...").
-		// Detect those cases and try the canonical fallback renderer so
-		// consumers receive a clean, deterministic SVG instead of an
-		// error annotation.
-		if (
-			out.contentType === "image/svg+xml" &&
-			typeof out.body === "string" &&
-			/Expected\s+NAME|Expected\s+\w+,\s+actual/i.test(out.body)
-		) {
-			console.warn("streak: renderer produced error SVG, attempting fallback");
-			const fallback = await renderStreakFallback(user);
-			res.setHeader("X-Streak-Renderer", fallback.renderer);
-			return sendShortSvg(res, fallback.svg, 60);
-		}
-		if (out.status) res.status(out.status);
-
-		// Renderer error payloads must never be persisted or sent with
-		// long cache TTLs: a transient GitHub failure would otherwise
-		// become sticky for days (cache entry + CDN/browser caching).
-		const outIsError = typeof out.status === "number" && out.status >= 400;
-		const applyResponseCacheHeaders = () => {
-			if (outIsError) setShortCacheHeaders(res, 60);
-			else setCacheHeaders(res, cacheSeconds);
-		};
-
-		if (
-			!outIsError &&
-			out.contentType === "image/svg+xml" &&
-			typeof out.body === "string" &&
-			out.body
-		) {
-			await writeLocal(out.body);
-		}
-
-		try {
-			// Always 200 + full body with ETag set (never 304-empty).
-			setEtagAndAlwaysSend200(res, String(out.body));
-		} catch {}
-
-		try {
-			if (typeof out.contentType === "string" && out.contentType) {
-				res.setHeader("Content-Type", out.contentType);
-			}
-		} catch (err) {
-			try {
-				if (process.env.STREAK_DEBUG === "1") {
-					console.debug(
-						"api/streak: invalid contentType from renderer",
-						String(err),
-					);
-				}
-			} catch {}
-		}
-		if (out.contentType === "image/png") {
-			applyResponseCacheHeaders();
-			return res.send(out.body as Buffer);
-		}
-		if (out.contentType === "application/json") {
-			applyResponseCacheHeaders();
-			return res.send(out.body as string);
-		}
-		setSvgHeaders(res);
-		applyResponseCacheHeaders();
-		res.status(200);
-		return res.send(out.body as string);
-	} catch (e) {
-		console.error("streak: local renderer error", e);
-		return sendErrorSvg(
-			req,
-			res,
-			"Streak local renderer failed",
-			"STREAK_INTERNAL",
-		);
+): Promise<StreakRenderResult> {
+	const renderer = await loadStreakRenderer();
+	const out = await renderer(user, Object.fromEntries(url.searchParams));
+	const { body, contentType, status = 200 } = out;
+	if (contentType === "image/png" || contentType === "application/json") {
+		return { kind: "alternate", contentType, body, status };
 	}
+	if (typeof body !== "string" || !body) {
+		throw new Error("streak renderer returned an empty SVG");
+	}
+	if (out.fallbackRenderer) {
+		return { kind: "degraded", svg: body, renderer: out.fallbackRenderer };
+	}
+	if (
+		contentType === "image/svg+xml" &&
+		/Expected\s+NAME|Expected\s+\w+,\s+actual/i.test(body)
+	) {
+		console.warn("streak: renderer produced error SVG, attempting fallback");
+		return { kind: "degraded", ...(await renderStreakFallback(user)) };
+	}
+	return status >= 400
+		? { kind: "degraded", svg: body }
+		: { kind: "svg", svg: body };
 }
 
-/**
- * Serve `/api/streak`.
- *
- * Wraps the render flow (see {@link produceStreak}) with the shared render
- * cache and `?debug=1` diagnostics. The flow writes into a recorder, so this
- * wrapper can tell a real card apart from an error card and, in the latter
- * case, serve the previous render instead.
- */
 export default async function handler(req: VercelRequest, res: VercelResponse) {
 	const diag = newDiag("streak");
 	try {
@@ -429,62 +366,28 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
 		if (refresh) renderUrl.searchParams.set("_refresh", "1");
 		if (forceRefresh) renderUrl.searchParams.set("force_refresh", "1");
 
-		const recorder = createRecorder();
-		let acceptLocalWrite = true;
-		// Bound the render like every other card route. This flow can scrape
-		// every contribution year, each request with its own timeout, so an
-		// unbounded render can run past the point where an embedder stops
-		// waiting for the response.
 		const deadline = withDeadline(
-			produceStreak(
-				req,
-				recorder.res,
-				renderUrl,
-				user,
-				cacheSeconds,
-				async (svg) => {
-					if (acceptLocalWrite) {
-						await cacheLocal.set(localKey, svg, Math.max(freshSeconds, 259200));
-					}
-				},
-			),
-			// The budget bounds the whole response, so the time already spent
-			// - the render cache lookup - counts against it.
+			produceStreak(renderUrl, user),
 			remainingRenderBudget(t0, Boolean(cached || fallbackSvg)),
 		);
-		let produced = false;
+		let result: StreakRenderResult | undefined;
+		let failure: unknown;
 		try {
-			await deadline.settled;
-			produced = true;
-		} catch {
-			acceptLocalWrite = false;
-			// The producer failed or the deadline fired. Either way the previous
-			// render is worth more than waiting, and the branches below serve it
-			// when there is one.
+			result = await deadline.settled;
+		} catch (error) {
+			failure = error;
 		} finally {
 			deadline.dispose();
 		}
-		const captured = recorder.captured();
 		diag.timing = { totalMs: Date.now() - t0 };
+		const deadlineExceeded = failure instanceof RenderDeadlineError;
 
-		// A non-SVG payload (the PNG/JSON compatibility branches) is not an
-		// embeddable card, so it is never cached as one.
-		const contentType = headerOf(captured, "content-type");
-		const isSvg = !contentType || contentType.includes("svg");
-		const bodyText = typeof captured.body === "string" ? captured.body : "";
-		const isErrorPayload =
-			!produced ||
-			headerOf(captured, "x-cache-status") === "transient" ||
-			(isSvg && !bodyText);
-
-		// A fresh error card is precisely when the previous render is worth more
-		// than the new one: keep the card visible and let upstream recover.
-		if (isSvg && isErrorPayload && cached) {
+		if ((!result || result.kind === "degraded") && cached) {
 			diag.cache = {
 				...(diag.cache as Record<string, unknown>),
 				status: "stale",
 				ageMs: Date.now() - cached.storedAtMs,
-				deadlineExceeded: !produced,
+				deadlineExceeded,
 			};
 			if (debug) {
 				return sendDebugJson(res, {
@@ -500,66 +403,62 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
 			markCacheStatus(res, "stale");
 			return sendSuccessSvg(res, cached.svg, STALE_SERVE_SECONDS);
 		}
-		if (isSvg && isErrorPayload && fallbackSvg) {
-			return sendLocalFallback(fallbackSvg, STALE_SERVE_SECONDS, !produced);
+		if ((!result || result.kind === "degraded") && fallbackSvg) {
+			return sendLocalFallback(
+				fallbackSvg,
+				STALE_SERVE_SECONDS,
+				deadlineExceeded,
+			);
 		}
 
-		const freshCard = isSvg && !isErrorPayload && bodyText !== "";
-		if (freshCard) {
-			await setCachedRender("streak", cacheKey, bodyText, freshSeconds);
+		if (result?.kind === "svg") {
+			await Promise.all([
+				cacheLocal.set(localKey, result.svg, Math.max(freshSeconds, 259200)),
+				setCachedRender("streak", cacheKey, result.svg, freshSeconds),
+			]);
 		}
 		diag.cache = {
 			...(diag.cache as Record<string, unknown>),
-			status: freshCard ? "miss" : "fallback",
+			status: result?.kind === "svg" ? "miss" : "fallback",
 		};
 
-		// Nothing rendered and no previous render to fall back on: the standard
-		// error card, so an embedder still receives a renderable SVG instead of
-		// the empty body the recorder would otherwise hold.
-		if (!produced || (isSvg && !bodyText)) {
-			return handleRouteError(
-				req,
-				res,
-				new Error(
-					produced
-						? "streak renderer returned an empty SVG"
-						: "streak render did not finish inside its budget",
-				),
-				{
-					service: "streak",
-					code: "STREAK_INTERNAL",
-					debug,
-					diag,
-					username: user,
-				},
-			);
+		if (!result) {
+			return handleRouteError(req, res, failure, {
+				service: "streak",
+				code: "STREAK_INTERNAL",
+				debug,
+				diag,
+				username: user,
+			});
 		}
 
 		if (debug) {
 			return sendDebugJson(res, {
 				...diag,
-				ok: freshCard,
-				stage: freshCard ? "done" : "error",
-				...(freshCard
+				ok: result.kind === "svg",
+				stage: result.kind === "svg" ? "done" : "error",
+				...(result.kind === "svg"
 					? {
-							render: { bytes: bodyText.length, cacheSeconds },
+							render: { bytes: result.svg.length, cacheSeconds },
 						}
 					: { code: "STREAK_INTERNAL" }),
 			});
 		}
 
-		// Replay the flow's own headers, status and body so the route keeps
-		// honouring the content type the renderer chose.
-		for (const [key, value] of captured.headers) {
-			try {
-				res.setHeader(key, value);
-			} catch {}
+		if (result.kind === "svg") {
+			markCacheStatus(res, "miss");
+			return sendSuccessSvg(res, result.svg, cacheSeconds);
 		}
-		// Error and compatibility paths already set their own X-Cache-Status
-		// (transient); only a freshly rendered card reports `miss`.
-		if (freshCard) markCacheStatus(res, "miss");
-		res.status(captured.status);
-		return res.send(captured.body as string);
+		if (result.kind === "degraded") {
+			if (result.renderer) res.setHeader("X-Streak-Renderer", result.renderer);
+			return sendShortSvg(res, result.svg);
+		}
+		res.setHeader("Content-Type", result.contentType);
+		setEtagAndAlwaysSend200(res, String(result.body));
+		if (result.status >= 400) setShortCacheHeaders(res);
+		else setCacheHeaders(res, cacheSeconds);
+		res.status(result.status);
+		return res.send(result.body);
 	} catch (err) {
 		return handleRouteError(req, res, err, {
 			service: "streak",
@@ -568,56 +467,4 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
 			diag,
 		});
 	}
-}
-
-type Captured = {
-	status: number;
-	headers: [string, string][];
-	body: unknown;
-};
-
-/**
- * A `VercelResponse`-shaped sink that records instead of writing.
- *
- * Lets the render flow run untouched while the wrapper inspects what
- * it produced - the only way to tell a real card from an error card, and so
- * decide whether to cache it or substitute the previous render.
- */
-function createRecorder(): { res: VercelResponse; captured: () => Captured } {
-	const headers: [string, string][] = [];
-	let status = 200;
-	let body: unknown = "";
-	const res = {
-		setHeader: (key: string, value: unknown) => {
-			const lower = String(key).toLowerCase();
-			const at = headers.findIndex(([k]) => k.toLowerCase() === lower);
-			const entry: [string, string] = [String(key), String(value)];
-			if (at >= 0) headers[at] = entry;
-			else headers.push(entry);
-			return res;
-		},
-		getHeader: (key: string) =>
-			headers.find(([k]) => k.toLowerCase() === String(key).toLowerCase())?.[1],
-		status: ((code: number) => {
-			status = code;
-			return res;
-		}) as unknown as (code: number) => unknown,
-		send: (payload: unknown) => {
-			body = payload;
-			return res;
-		},
-	};
-	return {
-		res: res as unknown as VercelResponse,
-		captured: () => ({ status, headers, body }),
-	};
-}
-
-/** First recorded header matching `name`, case-insensitively. */
-function headerOf(captured: Captured, name: string): string {
-	return (
-		captured.headers.find(
-			([k]) => k.toLowerCase() === name.toLowerCase(),
-		)?.[1] ?? ""
-	);
 }
