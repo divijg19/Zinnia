@@ -17,14 +17,17 @@ import {
 	getCachedRender,
 	markCacheStatus,
 	RenderDeadlineError,
+	type RenderOutcome,
 	remainingRenderBudget,
 	renderCacheKey,
+	renderWithFallback,
 	STALE_SERVE_SECONDS,
 	setCachedRender,
 	shouldRefreshRender,
-	ttlForCacheHit,
+	ttlForOutcome,
 	withDeadline,
 } from "../lib/render-cache.js";
+import { rasterizeStreakSvg } from "../streak/src/rasterize.js";
 import {
 	getCacheAdapterForService,
 	resolveCachePolicy,
@@ -155,7 +158,11 @@ async function loadStreakRenderer(): Promise<StreakRenderer> {
 					user: string,
 					params: Record<string, string> = {},
 				) => {
-					const candidate = await fn(user, params);
+					// The dynamically loaded shard is outside Vercel's dependency
+					// trace. Supply the PNG converter from within the route trace.
+					const candidate = await (params.type === "png"
+						? fn(user, params, rasterizeStreakSvg)
+						: fn(user, params));
 					// normalize to {status, body, contentType}
 					if (candidate && typeof candidate === "object")
 						return candidate as any;
@@ -219,6 +226,12 @@ type StreakRenderResult =
 			body: string | Buffer;
 			status: number;
 	  };
+
+class UncacheableStreakResult extends Error {
+	constructor(readonly result: Exclude<StreakRenderResult, { kind: "svg" }>) {
+		super("streak renderer did not produce a cacheable SVG");
+	}
+}
 
 async function produceStreak(
 	url: URL,
@@ -296,29 +309,31 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
 			(cached
 				? shouldRefreshRender(url, cached)
 				: url.searchParams.get("_refresh") === "1");
-		if (cached && !refresh && Date.now() < cached.freshUntilMs) {
-			const serveSeconds = ttlForCacheHit(cached, cacheSeconds);
+		const sendRendered = (outcome: RenderOutcome) => {
+			const serveSeconds = ttlForOutcome(outcome, cacheSeconds);
 			diag.timing = { totalMs: Date.now() - t0 };
 			diag.cache = {
-				...(diag.cache as Record<string, unknown>),
-				status: "hit",
-				ageMs: Date.now() - cached.storedAtMs,
+				...diag.cache,
+				status: outcome.status,
+				ageMs: outcome.ageMs,
+				deadlineExceeded: outcome.deadlineExceeded,
 			};
 			if (debug) {
 				return sendDebugJson(res, {
 					...diag,
 					ok: true,
 					stage: "done",
-					render: { bytes: cached.svg.length, cacheSeconds: serveSeconds },
+					render: { bytes: outcome.svg.length, cacheSeconds: serveSeconds },
 				});
 			}
-			markCacheStatus(res, "hit");
-			return sendSuccessSvg(res, cached.svg, serveSeconds);
-		}
+			markCacheStatus(res, outcome.status);
+			return sendSuccessSvg(res, outcome.svg, serveSeconds);
+		};
 
-		const localKey = `streak:local:${user}:${JSON.stringify(Object.fromEntries(renderUrl.searchParams))}`;
+		const localKey = `streak:local:${cacheKey}`;
 		const cacheLocal = getCacheAdapterForService("streak");
-		const local = await cacheLocal.get(localKey);
+		const freshHit = cached && !refresh && Date.now() < cached.freshUntilMs;
+		const local = freshHit ? null : await cacheLocal.get(localKey);
 		const fallbackSvg =
 			typeof local === "string" && /<svg(?:\s|>)/.test(local) ? local : null;
 		const sendLocalFallback = (
@@ -341,42 +356,58 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
 		if (refresh) renderUrl.searchParams.set("_refresh", "1");
 		if (forceRefresh) renderUrl.searchParams.set("force_refresh", "1");
 
-		const deadline = withDeadline(
-			produceStreak(renderUrl, user),
-			remainingRenderBudget(t0, Boolean(cached || fallbackSvg)),
+		const deadlineMs = remainingRenderBudget(
+			t0,
+			Boolean(cached || fallbackSvg),
 		);
+		const storeFallback = (svg: string) =>
+			cacheLocal.set(localKey, svg, Math.max(freshSeconds, 259200));
+		const type = renderUrl.searchParams.getAll("type").at(-1);
 		let result: StreakRenderResult | undefined;
 		let failure: unknown;
 		try {
-			result = await deadline.settled;
+			if (freshHit || (type !== "png" && type !== "json")) {
+				const outcome = await renderWithFallback({
+					service: "streak",
+					cacheKey,
+					cached,
+					freshSeconds,
+					deadlineMs,
+					refresh,
+					fullRefresh: forceRefresh,
+					storeFallback,
+					produce: async () => {
+						const produced = await produceStreak(renderUrl, user);
+						if (produced.kind !== "svg")
+							throw new UncacheableStreakResult(produced);
+						return produced.svg;
+					},
+				});
+				return sendRendered(outcome);
+			}
+			// Alternate formats can return a PNG or JSON response even when a
+			// prior SVG fallback for the same URL is cached.
+			const deadline = withDeadline(produceStreak(renderUrl, user), deadlineMs);
+			try {
+				result = await deadline.settled;
+			} finally {
+				deadline.dispose();
+			}
 		} catch (error) {
-			failure = error;
-		} finally {
-			deadline.dispose();
+			if (error instanceof UncacheableStreakResult) result = error.result;
+			else failure = error;
 		}
 		diag.timing = { totalMs: Date.now() - t0 };
 		const deadlineExceeded = failure instanceof RenderDeadlineError;
 
 		if ((!result || result.kind === "degraded") && cached) {
-			diag.cache = {
-				...(diag.cache as Record<string, unknown>),
+			return sendRendered({
+				svg: cached.svg,
 				status: "stale",
 				ageMs: Date.now() - cached.storedAtMs,
 				deadlineExceeded,
-			};
-			if (debug) {
-				return sendDebugJson(res, {
-					...diag,
-					ok: true,
-					stage: "done",
-					render: {
-						bytes: cached.svg.length,
-						cacheSeconds: STALE_SERVE_SECONDS,
-					},
-				});
-			}
-			markCacheStatus(res, "stale");
-			return sendSuccessSvg(res, cached.svg, STALE_SERVE_SECONDS);
+				headers: {},
+			});
 		}
 		if ((!result || result.kind === "degraded") && fallbackSvg) {
 			return sendLocalFallback(
@@ -388,13 +419,20 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
 
 		if (result?.kind === "svg") {
 			await Promise.all([
-				cacheLocal.set(localKey, result.svg, Math.max(freshSeconds, 259200)),
+				storeFallback(result.svg),
 				setCachedRender("streak", cacheKey, result.svg, freshSeconds),
 			]);
+			return sendRendered({
+				svg: result.svg,
+				status: "miss",
+				ageMs: 0,
+				deadlineExceeded: false,
+				headers: {},
+			});
 		}
 		diag.cache = {
 			...(diag.cache as Record<string, unknown>),
-			status: result?.kind === "svg" ? "miss" : "fallback",
+			status: "fallback",
 		};
 
 		if (!result) {
@@ -410,20 +448,12 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
 		if (debug) {
 			return sendDebugJson(res, {
 				...diag,
-				ok: result.kind === "svg",
-				stage: result.kind === "svg" ? "done" : "error",
-				...(result.kind === "svg"
-					? {
-							render: { bytes: result.svg.length, cacheSeconds },
-						}
-					: { code: "STREAK_INTERNAL" }),
+				ok: false,
+				stage: "error",
+				code: "STREAK_INTERNAL",
 			});
 		}
 
-		if (result.kind === "svg") {
-			markCacheStatus(res, "miss");
-			return sendSuccessSvg(res, result.svg, cacheSeconds);
-		}
 		if (result.kind === "degraded") {
 			if (result.renderer) res.setHeader("X-Streak-Renderer", result.renderer);
 			return sendShortSvg(res, result.svg);

@@ -79,7 +79,7 @@ describe("api/streak local-render error caching guard", () => {
 			"../../lib/canonical/http_cache.js"
 		);
 		const cache = getCacheAdapterForService("streak");
-		const localKey = `streak:local:${user}:${JSON.stringify({ user })}`;
+		const localKey = `streak:local:/api/streak?username=${user}`;
 		expect(await cache.get(localKey)).toBeFalsy();
 
 		const cc = String(headerValue(res, "Cache-Control") ?? "");
@@ -108,7 +108,7 @@ describe("api/streak local-render error caching guard", () => {
 			"../../lib/canonical/http_cache.js"
 		);
 		const cache = getCacheAdapterForService("streak");
-		const localKey = `streak:local:${user}:${JSON.stringify({ user })}`;
+		const localKey = `streak:local:/api/streak?username=${user}`;
 		expect(await cache.get(localKey)).toBe(okSvg);
 
 		const cc = String(headerValue(res, "Cache-Control") ?? "");
@@ -132,7 +132,7 @@ describe("api/streak local-render error caching guard", () => {
 			"../../lib/canonical/http_cache.js"
 		);
 		const cache = getCacheAdapterForService("streak");
-		const localKey = `streak:local:${user}:${JSON.stringify({ user })}`;
+		const localKey = `streak:local:/api/streak?username=${user}`;
 		expect(await cache.get(localKey)).toBeFalsy();
 	});
 });
@@ -171,7 +171,7 @@ describe("api/streak filesystem-cache fallback", () => {
 			"../../lib/canonical/http_cache.js"
 		);
 		await getCacheAdapterForService("streak").set(
-			`streak:local:${user}:${JSON.stringify({ user })}`,
+			`streak:local:/api/streak?username=${user}`,
 			cachedSvg,
 			3600,
 		);
@@ -213,7 +213,7 @@ describe("api/streak filesystem-cache fallback", () => {
 				"../../lib/render-cache.js"
 			);
 			await getCacheAdapterForService("streak").set(
-				`streak:local:${user}:${JSON.stringify({ user })}`,
+				`streak:local:/api/streak?username=${user}`,
 				cachedSvg,
 				3600,
 			);
@@ -253,7 +253,7 @@ describe("api/streak filesystem-cache fallback", () => {
 			"../../lib/canonical/http_cache.js"
 		);
 		await getCacheAdapterForService("streak").set(
-			`streak:local:${user}:${JSON.stringify({ user })}`,
+			`streak:local:/api/streak?username=${user}`,
 			"<svg>FS-CACHED-CARD</svg>",
 			3600,
 		);
