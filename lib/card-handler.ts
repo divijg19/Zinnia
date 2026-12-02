@@ -15,7 +15,7 @@ import {
 import {
 	filterThemeParam,
 	getUsername,
-	resolveCacheSeconds,
+	resolveCachePolicy,
 	safeUrl,
 	sendSuccessSvg,
 } from "./params.js";
@@ -27,6 +27,7 @@ import {
 	renderWithFallback,
 	STALE_SERVE_SECONDS,
 	shouldRefreshRender,
+	ttlForCacheHit,
 	ttlForOutcome,
 } from "./render-cache.js";
 import { getRequestPat, hasAnyPatEnv } from "./tokens.js";
@@ -110,11 +111,8 @@ export function createCardHandler(
 			};
 			diag.validation = { username: true, patConfigured };
 
-			const cacheSeconds = resolveCacheSeconds(
-				url,
-				cfg.cacheEnvKeys,
-				cfg.cacheFallbackSeconds,
-			);
+			const { freshSeconds, responseSeconds: cacheSeconds } =
+				resolveCachePolicy(url, cfg.cacheEnvKeys, cfg.cacheFallbackSeconds);
 			const cacheKey = renderCacheKey(url);
 			diag.cache = { key: cacheKey, ttlSeconds: cacheSeconds };
 			const cached = requestToken
@@ -142,7 +140,7 @@ export function createCardHandler(
 					return sendSuccessSvg(
 						res,
 						cached.svg,
-						fresh ? cacheSeconds : STALE_SERVE_SECONDS,
+						fresh ? ttlForCacheHit(cached, cacheSeconds) : STALE_SERVE_SECONDS,
 					);
 				}
 				if (debug) {
@@ -169,7 +167,7 @@ export function createCardHandler(
 			const outcome = await renderWithFallback({
 				service: cfg.service,
 				cacheKey,
-				freshSeconds: cacheSeconds,
+				freshSeconds,
 				// Read once above, to survive a missing PAT; reused here.
 				cached,
 				bypassCache: Boolean(requestToken),

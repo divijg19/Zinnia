@@ -59,7 +59,15 @@ export function resolveCacheSeconds(
 	envKeys: string[],
 	fallback: number,
 ): number {
-	const requested = url.searchParams.get("cache");
+	return resolveCachePolicy(url, envKeys, fallback).responseSeconds;
+}
+
+/** Request overrides affect response headers, never shared render freshness. */
+export function resolveCachePolicy(
+	url: URL,
+	envKeys: string[],
+	fallback: number,
+): { freshSeconds: number; responseSeconds: number } {
 	let envDefault: number | undefined;
 	for (const key of envKeys) {
 		const raw = process.env[key];
@@ -68,12 +76,13 @@ export function resolveCacheSeconds(
 			break;
 		}
 	}
-	const base = envDefault ?? fallback;
-	const value = Math.min(
-		Math.max(parseInt(requested || "", 10), 0) || base,
+	const freshSeconds = Math.min(Math.max(envDefault ?? fallback, 0), 604800);
+	const requested = Number.parseInt(url.searchParams.get("cache") ?? "", 10);
+	const responseSeconds = Math.min(
+		Math.max(requested, 0) || freshSeconds,
 		604800,
 	);
-	return value;
+	return { freshSeconds, responseSeconds };
 }
 
 /**
