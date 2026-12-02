@@ -3,7 +3,7 @@ import "./env.js";
 
 const STATIC_PAT_KEYS = ["PAT_1", "PAT_2", "PAT_3", "PAT_4", "PAT_5"] as const;
 
-// In-memory map of token -> expiry timestamp (ms) for exhausted/invalid tokens
+// In-memory map of PAT slot -> expiry timestamp (ms).
 const exhaustedUntil = new Map<string, number>();
 
 // module-scoped round-robin counter used by `choosePatKey`
@@ -12,7 +12,7 @@ const exhaustedUntil = new Map<string, number>();
 // collision probability across many instances.
 let rrCounter = Math.floor(Math.random() * 1024);
 
-function isPatExhausted(key: string): boolean {
+export function isPatExhausted(key: string): boolean {
 	const until = exhaustedUntil.get(key);
 	if (!until) return false;
 	if (Date.now() > until) {
@@ -25,6 +25,36 @@ function isPatExhausted(key: string): boolean {
 // Lazy import of KV-backed store helper. Kept local so tests/dev don't
 // need @vercel/kv unless enabled via env var.
 import { getPatStore } from "./patStore.js";
+
+const PAT_LOOKUP_BUDGET_MS = 200;
+
+/** Check shared exhaustion in parallel, retaining answers received before the deadline. */
+export async function getSharedExhaustedPatKeys(
+	keys: string[],
+): Promise<ReadonlySet<string>> {
+	if (keys.length === 0) return new Set();
+	const exhausted = new Set<string>();
+	let timer: ReturnType<typeof setTimeout> | undefined;
+	try {
+		await Promise.race([
+			new Promise<void>((resolve) => {
+				timer = setTimeout(resolve, PAT_LOOKUP_BUDGET_MS);
+			}),
+			getPatStore().then(async (store) => {
+				await Promise.allSettled(
+					keys.map(async (key) => {
+						if (await store.isExhausted(key)) exhausted.add(key);
+					}),
+				);
+			}),
+		]);
+	} catch {
+		// The caller still has process-local exhaustion state.
+	} finally {
+		clearTimeout(timer);
+	}
+	return new Set(exhausted);
+}
 
 /**
  * Discover configured PAT keys from the environment.
