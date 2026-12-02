@@ -1,4 +1,5 @@
 import { createRequire } from "node:module";
+import { kvNamespace } from "./kv/namespace.js";
 
 /**
  * Adapter supporting Upstash (REST) and managed Redis (ioredis), with
@@ -13,7 +14,7 @@ import { createRequire } from "node:module";
 const require = createRequire(import.meta.url);
 
 type PatStore = {
-	incrCounter: (key: string) => Promise<number>;
+	incrCounter: () => Promise<number>;
 	isExhausted: (patKey: string) => Promise<boolean>;
 	setExhausted: (patKey: string, ttlSeconds?: number) => Promise<void>;
 	clearExhausted: (patKey: string) => Promise<void>;
@@ -25,7 +26,7 @@ const IN_MEMORY_STORE: PatStore = (() => {
 	let counter = Math.floor(Math.random() * 1000);
 	const exhausted = new Map<string, number>();
 	return {
-		incrCounter: async (_k: string) => ++counter,
+		incrCounter: async () => ++counter,
 		isExhausted: async (patKey: string) => {
 			const t = exhausted.get(patKey);
 			if (!t) return false;
@@ -46,18 +47,11 @@ const IN_MEMORY_STORE: PatStore = (() => {
 
 let STORE: PatStore | null = null;
 
-// Namespace keys so multiple deployments/environments don't collide.
-// Override with `PAT_STORE_NAMESPACE` if needed (e.g., project or environment name).
-const NAMESPACE = (process.env.PAT_STORE_NAMESPACE || "zinnia").toLowerCase();
-const RR_COUNTER_KEY = `${NAMESPACE}:rr:pat`;
-const EX_PREFIX = `${NAMESPACE}:ex:`;
+const rotationKey = () => `${kvNamespace()}:rr:pat`;
+const exhaustionKey = (key: string) => `${kvNamespace()}:ex:${key}`;
 
 // Shared KV primitives (single implementation in lib/kv).
-import {
-	hasKvEnvHint,
-	hasManagedRedisEnv,
-	resolveKvCredentials,
-} from "./kv/credentials.js";
+import { hasManagedRedisEnv, resolveKvCredentials } from "./kv/credentials.js";
 import { upstashCall } from "./kv/upstash.js";
 
 async function createUpstashStore(): Promise<PatStore | null> {
@@ -67,12 +61,12 @@ async function createUpstashStore(): Promise<PatStore | null> {
 	if (!creds) return null;
 	const { url, token } = creds;
 	return {
-		incrCounter: async (key: string) => {
-			const r = await upstashCall(url, token, "INCR", key || RR_COUNTER_KEY);
+		incrCounter: async () => {
+			const r = await upstashCall(url, token, "INCR", rotationKey());
 			return Number(r || 0);
 		},
 		isExhausted: async (patKey: string) => {
-			const rNs = await upstashCall(url, token, "GET", `${EX_PREFIX}${patKey}`);
+			const rNs = await upstashCall(url, token, "GET", exhaustionKey(patKey));
 			return rNs !== null && rNs !== undefined;
 		},
 		setExhausted: async (patKey: string, ttlSeconds = 300) => {
@@ -83,7 +77,7 @@ async function createUpstashStore(): Promise<PatStore | null> {
 				url,
 				token,
 				"SET",
-				`${EX_PREFIX}${patKey}`,
+				exhaustionKey(patKey),
 				"1",
 				"EX",
 				ttl,
@@ -91,7 +85,7 @@ async function createUpstashStore(): Promise<PatStore | null> {
 		},
 		clearExhausted: async (patKey: string) => {
 			try {
-				await upstashCall(url, token, "DEL", `${EX_PREFIX}${patKey}`);
+				await upstashCall(url, token, "DEL", exhaustionKey(patKey));
 			} catch (_e) {
 				// ignore
 			}
@@ -108,20 +102,19 @@ async function createManagedRedisStore(): Promise<PatStore | null> {
 		const IORedis = require("ioredis");
 		const client = new IORedis(redisUrl);
 		return {
-			incrCounter: async (key: string) =>
-				Number(await client.incr(key || RR_COUNTER_KEY)),
+			incrCounter: async () => Number(await client.incr(rotationKey())),
 			isExhausted: async (patKey: string) =>
-				Boolean(await client.get(`${EX_PREFIX}${patKey}`)),
+				Boolean(await client.get(exhaustionKey(patKey))),
 			setExhausted: async (patKey: string, ttlSeconds = 300) => {
 				await client.set(
-					`${EX_PREFIX}${patKey}`,
+					exhaustionKey(patKey),
 					"1",
 					"EX",
 					Math.max(1, Math.floor(ttlSeconds)),
 				);
 			},
 			clearExhausted: async (patKey: string) => {
-				await client.del(`${EX_PREFIX}${patKey}`);
+				await client.del(exhaustionKey(patKey));
 			},
 		};
 	} catch (_e) {
@@ -134,12 +127,10 @@ export async function getPatStore(): Promise<PatStore> {
 
 	// Provider selection order: explicit Upstash envs (including custom
 	// prefix), REDIS_URL, fallback in-memory
-	if (hasKvEnvHint()) {
-		const s = await createUpstashStore();
-		if (s) {
-			STORE = s;
-			return STORE;
-		}
+	const upstash = await createUpstashStore();
+	if (upstash) {
+		STORE = upstash;
+		return STORE;
 	}
 
 	if (

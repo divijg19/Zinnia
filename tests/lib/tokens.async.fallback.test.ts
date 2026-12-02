@@ -49,4 +49,28 @@ describe("tokens async fallback behavior", () => {
 		const t = await tokens.getGithubPATAsync();
 		expect(["AAA", "BBB", "CCC"]).toContain(t as string);
 	});
+
+	it("keeps fast exhaustion results when the counter and other Redis reads stall", async () => {
+		vi.useFakeTimers();
+		try {
+			process.env.UPSTASH_REST_URL = "https://upstash.slow";
+			process.env.UPSTASH_REST_TOKEN = "fixture";
+			setGlobalFetchMock(
+				vi.fn(async (_url: string, init: RequestInit) => {
+					const [command, key] = JSON.parse(String(init.body));
+					if (command === "GET" && key.endsWith(":PAT_3")) {
+						return Response.json({ result: "1" });
+					}
+					return new Promise<Response>(() => {});
+				}),
+			);
+			const tokens = await import("../../lib/tokens.js");
+			tokens.markPatExhausted("PAT_2");
+			const selection = tokens.getGithubPATWithKeyForServiceAsync("trophy");
+			await vi.advanceTimersByTimeAsync(200);
+			await expect(selection).resolves.toEqual({ key: "PAT_1", token: "AAA" });
+		} finally {
+			vi.useRealTimers();
+		}
+	});
 });

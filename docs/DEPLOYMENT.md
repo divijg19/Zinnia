@@ -14,18 +14,13 @@ Only card URLs listed in the manifest can render; leave the variable unset
 to allow other accounts and variants. Forks configure their own manifests
 and environment variables.
 
-Use an explicit link around each image so a click opens instructions instead
-of GitHub's Camo image URL. Use the exact manifest card URL as the image source:
-
-```markdown
-[![GitHub stats](https://YOUR-DEPLOYMENT.vercel.app/api/stats?username=YOUR_NAME&theme=watchdog)](https://YOUR-DEPLOYMENT.vercel.app/embed-locked)
-```
-
-The link works for both allowed and blocked images. A bare image provides no
-click target that Zinnia can control. A direct browser visit to a denied card
-URL redirects to `/embed-locked`; an image request gets a non-cacheable denial
-SVG instead. The lock controls what the origin renders, not which README can
-embed an allowed URL. Existing CDN or Camo copies can outlive the change.
+Use the manifest card URL as the image source. A direct browser visit to a
+denied card URL redirects to `/embed-locked`; an image request gets a
+non-cacheable denial SVG. GitHub controls clicks on bare README images through
+Camo. An optional link around an image can point to `/embed-locked`, but it
+will send readers there even when the card renders successfully. The lock
+controls what the origin renders, not which README can embed an allowed URL.
+Existing CDN or Camo copies can outlive the change.
 
 After deploying, run `bun run embed:check` and use your deployment URL in
 these probes:

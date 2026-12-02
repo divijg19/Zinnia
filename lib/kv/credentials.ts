@@ -12,55 +12,42 @@
  */
 import { findEnv } from "./upstash.js";
 
-const URL_CANDIDATES = [
-	"UPSTASH_KV_REST_API_URL",
-	"UPSTASH_REST_URL",
-	"UPSTASH_URL",
-	"UPSTASH_KV_URL",
-	"UPSTASH_REDIS_URL",
-	"ZINNIA_REST_URL",
-	"ZINNIA_KV_REST_API_URL",
-	"ZINNIA_KV_URL",
-];
-
-const TOKEN_CANDIDATES = [
-	"UPSTASH_KV_REST_API_TOKEN",
-	"UPSTASH_KV_REST_API_READ_ONLY_TOKEN",
-	"UPSTASH_REST_TOKEN",
-	"UPSTASH_TOKEN",
-	"ZINNIA_REST_TOKEN",
-	"ZINNIA_KV_REST_API_TOKEN",
-];
+const MARKETPLACE = {
+	urls: ["KV_REST_API_URL"],
+	tokens: ["KV_REST_API_TOKEN"],
+};
+const LEGACY = {
+	urls: ["KV_REST_API_URL", "REST_URL", "URL", "KV_URL", "REDIS_URL"],
+	tokens: ["KV_REST_API_TOKEN", "REST_TOKEN", "TOKEN"],
+};
 
 export type KvCredentials = { url: string; token: string };
 
-/**
- * Candidates with the marketplace prefix substituted, e.g. `UPSTASH_PREFIX=ZINNIA`
- * turns `UPSTASH_REST_URL` into `ZINNIA_REST_URL`. The unprefixed names stay in
- * the list so a hand-rolled install keeps working.
- */
-function candidates(base: string[]): string[] {
-	const prefix = (process.env.UPSTASH_PREFIX || "UPSTASH").toUpperCase();
-	const prefixed = base.map((name) => `${prefix}_${name}`);
-	// De-duplicate: the default prefix reproduces the base names verbatim.
-	return [...new Set([...prefixed, ...base])];
+function resolvePair(urls: string[], tokens: string[]): KvCredentials | null {
+	const url = urls
+		.map((name) => findEnv(name)?.trim())
+		.find((value) => /^https?:\/\//i.test(value ?? ""));
+	const token = tokens.map((name) => findEnv(name)?.trim()).find(Boolean);
+	return url && token ? { url, token } : null;
+}
+
+function resolvePrefixed(prefix: string): KvCredentials | null {
+	return resolvePair(
+		LEGACY.urls.map((name) => `${prefix}_${name}`),
+		LEGACY.tokens.map((name) => `${prefix}_${name}`),
+	);
 }
 
 /** Resolved Upstash REST credentials, or `null` when KV is not configured. */
 export function resolveKvCredentials(): KvCredentials | null {
-	const url = findEnv(...candidates(URL_CANDIDATES));
-	const token = findEnv(...candidates(TOKEN_CANDIDATES));
-	if (!url || !token) return null;
-	return { url, token };
-}
-
-/**
- * Whether *any* KV env var looks configured. Provider selection in
- * `lib/patStore.ts` prefers Upstash over managed Redis when both are present;
- * this is the cheap "should we even try" probe for that decision.
- */
-export function hasKvEnvHint(): boolean {
-	return Boolean(findEnv(...candidates(URL_CANDIDATES)));
+	const prefix = process.env.UPSTASH_PREFIX?.trim().toUpperCase();
+	return (
+		(prefix ? resolvePrefixed(prefix) : null) ??
+		resolvePair(MARKETPLACE.urls, MARKETPLACE.tokens) ??
+		resolvePair(["UPSTASH_REDIS_REST_URL"], ["UPSTASH_REDIS_REST_TOKEN"]) ??
+		resolvePrefixed("UPSTASH") ??
+		resolvePrefixed("ZINNIA")
+	);
 }
 
 export function hasManagedRedisEnv(): boolean {

@@ -87,6 +87,62 @@ it("treats a snapshot with gaps as a miss", async () => {
 	expect(await readContribCache(username)).toBeNull();
 });
 
+it("keeps Streak history locally when Redis rejects writes and isolates preview snapshots", async () => {
+	vi.stubEnv("KV_REST_API_URL", "https://redis.test");
+	vi.stubEnv("KV_REST_API_TOKEN", "fixture");
+	vi.stubEnv("PAT_STORE_NAMESPACE", "history-fixture");
+	vi.stubEnv("VERCEL_ENV", "production");
+	const fetch = vi.fn(async (_url: string, init: RequestInit) => {
+		const [command] = JSON.parse(String(init.body));
+		return command === "SET"
+			? Response.json({ error: "writes unavailable" })
+			: Response.json({ result: null });
+	});
+	vi.stubGlobal("fetch", fetch);
+	const days = [{ date: "2026-01-01", count: 2 }];
+	const meta = { lastFullResyncTs: Date.now() };
+
+	await writeContribCache("SharedUser", days, meta);
+	expect(await readContribCache("shareduser")).toMatchObject({ days, meta });
+	expect(fetch).toHaveBeenCalledOnce();
+	expect(JSON.parse(String(fetch.mock.calls[0]?.[1].body)).slice(0, 2)).toEqual(
+		["SET", "history-fixture:streak:contribs:v1:shareduser"],
+	);
+
+	vi.stubEnv("VERCEL_ENV", "preview");
+	expect(await readContribCache("shareduser")).toBeNull();
+	expect(JSON.parse(String(fetch.mock.calls[1]?.[1].body))).toEqual([
+		"GET",
+		"history-fixture:preview:streak:contribs:v1:shareduser",
+	]);
+});
+
+it("bounds slow Streak snapshot reads and writes", async () => {
+	vi.stubEnv("KV_REST_API_URL", "https://redis.test");
+	vi.stubEnv("KV_REST_API_TOKEN", "fixture");
+	const calls: string[] = [];
+	vi.stubGlobal("fetch", async (_url: string, init: RequestInit) => {
+		const [command] = JSON.parse(String(init.body));
+		await new Promise<never>((_, reject) => {
+			init.signal?.addEventListener(
+				"abort",
+				() => {
+					calls.push(command);
+					reject(init.signal?.reason);
+				},
+				{ once: true },
+			);
+		});
+	});
+
+	expect(await readContribCache("slow-redis")).toBeNull();
+	const days = [{ date: "2026-01-01", count: 2 }];
+	const meta = { lastFullResyncTs: Date.now() };
+	await writeContribCache("slow-redis", days, meta);
+	expect(await readContribCache("slow-redis")).toMatchObject({ days, meta });
+	expect(calls).toEqual(["GET", "SET"]);
+}, 2500);
+
 it("resyncs on schedule despite incremental writes and reuses the current year", async () => {
 	vi.useFakeTimers({ now: new Date("2026-03-04") });
 	vi.stubEnv("STREAK_FULL_RESYNC_MS", "1000");

@@ -23,7 +23,10 @@ import {
 	shouldRefreshRender,
 	ttlForOutcome,
 } from "../lib/render-cache.js";
-import { getGithubPATForService } from "../lib/tokens.js";
+import {
+	getGithubPATWithKeyForServiceAsync,
+	hasAnyPatEnv,
+} from "../lib/tokens.js";
 import { resolveCachePolicy, sendSuccessSvg } from "./_utils.js";
 
 const rendererPath = fileURLToPath(
@@ -91,9 +94,8 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
 
 		filterThemeParam(url);
 		const theme = (url.searchParams.get("theme") || "").toLowerCase();
-		const token = getGithubPATForService("trophy");
 		diag.params = { username, theme };
-		diag.validation = { username: true, patConfigured: Boolean(token) };
+		diag.validation = { username: true, patConfigured: hasAnyPatEnv() };
 		const { freshSeconds, responseSeconds: cacheSeconds } = resolveCachePolicy(
 			url,
 			["TROPHY_CACHE_SECONDS", "CACHE_SECONDS"],
@@ -112,7 +114,12 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
 			deadlineMs: remainingRenderBudget(startedAt, Boolean(cached)),
 			produce: async () => {
 				const render = await loadRenderer();
-				const svg = await render(user, token || "", trophyParams(url, theme));
+				const pat = await getGithubPATWithKeyForServiceAsync("trophy");
+				const svg = await render(
+					user,
+					pat?.token ?? "",
+					trophyParams(url, theme),
+				);
 				if (!svg) emptyRenderer("trophy");
 				return svg;
 			},
