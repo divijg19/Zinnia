@@ -661,11 +661,20 @@ describe("renderWithFallback", () => {
 });
 
 describe("response helpers", () => {
-	it("keeps the caller's TTL for fresh bodies and shortens stale ones", () => {
-		expect(ttlForOutcome({ status: "hit" } as never, 86400)).toBe(86400);
-		expect(ttlForOutcome({ status: "stale" } as never, 86400)).toBe(
-			STALE_SERVE_SECONDS,
-		);
+	it("caps hits at whole seconds remaining without changing miss or stale TTLs", () => {
+		const now = vi.spyOn(Date, "now").mockReturnValue(10_000);
+		try {
+			const hit = { status: "hit", freshUntilMs: 12_900 } as const;
+			expect(ttlForOutcome(hit, 86400)).toBe(2);
+			expect(ttlForOutcome(hit, 1)).toBe(1);
+			expect(ttlForOutcome({ ...hit, freshUntilMs: 10_900 }, 86400)).toBe(0);
+			expect(ttlForOutcome({ status: "miss" }, 120)).toBe(120);
+			expect(ttlForOutcome({ status: "stale" }, 86400)).toBe(
+				STALE_SERVE_SECONDS,
+			);
+		} finally {
+			now.mockRestore();
+		}
 	});
 
 	it("records the tier on the response", () => {

@@ -110,6 +110,36 @@ describe("api/streak render deadline", () => {
 		expect(renderer.renderForUser).toHaveBeenCalledTimes(1);
 	});
 
+	it("keeps override TTLs out of storage and caps streak hits at remaining freshness", async () => {
+		const now = vi.spyOn(Date, "now").mockReturnValue(10_000);
+		vi.stubEnv("STREAK_CACHE_SECONDS", "300");
+		try {
+			loaderMocks.resolveCompiledHandler.mockReturnValue(
+				"/fake/streak/dist/index.js",
+			);
+			const renderForUser = vi.fn(async () => ({
+				body: STALE_SVG,
+				contentType: "image/svg+xml",
+			}));
+			loaderMocks.importByPath.mockResolvedValue({ renderForUser });
+			const user = "streak-ttl-user";
+			const fresh = await callRoute(user, "&cache=10");
+			expect(headerValue(fresh.res, "cache-control")).toContain(
+				"max-age=10, s-maxage=10",
+			);
+			now.mockReturnValue(290_500);
+			const hit = await callRoute(user, "&cache=900");
+			expect(headerValue(hit.res, "x-cache-status")).toBe("hit");
+			expect(headerValue(hit.res, "cache-control")).toContain(
+				"max-age=19, s-maxage=19",
+			);
+			expect(renderForUser).toHaveBeenCalledTimes(1);
+		} finally {
+			now.mockRestore();
+			vi.unstubAllEnvs();
+		}
+	});
+
 	it("answers with a renderable error card when nothing was rendered before", async () => {
 		const user = "deadline-nocache-user";
 		loaderMocks.resolveCompiledHandler.mockReturnValue(

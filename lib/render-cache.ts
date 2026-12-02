@@ -79,9 +79,12 @@ export type CachedRender = {
 	storedAtMs: number;
 };
 
+type RenderFreshness =
+	| { status: "hit"; freshUntilMs: number }
+	| { status: "miss" | "stale" };
+
 export type RenderOutcome = {
 	svg: string;
-	status: CacheStatus;
 	/**
 	 * Diagnostic headers the producer set while rendering (e.g. which streak
 	 * renderer won). Empty on cache paths, where no producer ran and claiming
@@ -92,7 +95,7 @@ export type RenderOutcome = {
 	ageMs: number;
 	/** True when the producer overran its deadline and the stale body was used. */
 	deadlineExceeded: boolean;
-};
+} & RenderFreshness;
 
 /**
  * What a producer may return: a bare SVG string, or one plus diagnostic
@@ -495,8 +498,7 @@ export function withDeadline<T>(promise: Promise<T>, budgetMs: number) {
  * 3. producer fails/overruns -> `stale`, the previous render
  * 4. nothing cached          -> rethrow, so the route's error card applies
  *
- * `freshSeconds` is the caller's resolved CDN TTL and doubles as the stored
- * render's freshness window.
+ * `freshSeconds` is the deployment's freshness window for the stored render.
  */
 export async function renderWithFallback(options: {
 	service: string;
@@ -526,6 +528,7 @@ export async function renderWithFallback(options: {
 		return {
 			svg: cached.svg,
 			status: "hit",
+			freshUntilMs: cached.freshUntilMs,
 			headers: {},
 			ageMs: Date.now() - cached.storedAtMs,
 			deadlineExceeded: false,
@@ -582,14 +585,26 @@ export async function renderWithFallback(options: {
 }
 
 /**
- * TTL to advertise for an outcome. Fresh bodies keep the caller's resolved TTL;
- * a stale body gets the short window so downstream caches come back soon.
+ * Limit downstream freshness to the time left on a cached render. Round down
+ * because Cache-Control uses whole seconds.
  */
-export function ttlForOutcome(
-	outcome: RenderOutcome,
-	resolvedSeconds: number,
+export function ttlForCacheHit(
+	cached: Pick<CachedRender, "freshUntilMs">,
+	responseSeconds: number,
 ): number {
-	return outcome.status === "stale" ? STALE_SERVE_SECONDS : resolvedSeconds;
+	const remaining = Math.floor((cached.freshUntilMs - Date.now()) / 1000);
+	return Math.min(responseSeconds, Math.max(0, remaining));
+}
+
+export function ttlForOutcome(
+	outcome: RenderFreshness,
+	responseSeconds: number,
+): number {
+	if (outcome.status === "stale") return STALE_SERVE_SECONDS;
+	if (outcome.status === "hit") {
+		return ttlForCacheHit(outcome, responseSeconds);
+	}
+	return responseSeconds;
 }
 
 /** Record which tier produced the body. */

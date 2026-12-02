@@ -20,6 +20,7 @@ import {
 	STALE_SERVE_SECONDS,
 	setCachedRender,
 	shouldRefreshRender,
+	ttlForCacheHit,
 	withDeadline,
 } from "../lib/render-cache.js";
 
@@ -238,7 +239,7 @@ async function loadStreakRenderer(): Promise<StreakRenderer> {
 
 import {
 	getCacheAdapterForService,
-	resolveCacheSeconds,
+	resolveCachePolicy,
 	sendFallbackSvg,
 	sendShortSvg,
 	sendSuccessSvg,
@@ -486,7 +487,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
 			theme: url.searchParams.get("theme") ?? "default",
 		};
 
-		const cacheSeconds = resolveCacheSeconds(
+		const { freshSeconds, responseSeconds: cacheSeconds } = resolveCachePolicy(
 			url,
 			["STREAK_CACHE_SECONDS", "CACHE_SECONDS"],
 			86400,
@@ -513,6 +514,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
 				? shouldRefreshRender(url, cached)
 				: url.searchParams.get("_refresh") === "1");
 		if (cached && !refresh && Date.now() < cached.freshUntilMs) {
+			const serveSeconds = ttlForCacheHit(cached, cacheSeconds);
 			diag.timing = { totalMs: Date.now() - t0 };
 			diag.cache = {
 				...(diag.cache as Record<string, unknown>),
@@ -524,11 +526,11 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
 					...diag,
 					ok: true,
 					stage: "done",
-					render: { bytes: cached.svg.length, cacheSeconds },
+					render: { bytes: cached.svg.length, cacheSeconds: serveSeconds },
 				});
 			}
 			markCacheStatus(res, "hit");
-			return sendSuccessSvg(res, cached.svg, cacheSeconds);
+			return sendSuccessSvg(res, cached.svg, serveSeconds);
 		}
 
 		const localKey = `streak:local:${user}:${JSON.stringify(Object.fromEntries(renderUrl.searchParams))}`;
@@ -571,7 +573,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
 				cacheSeconds,
 				async (svg) => {
 					if (acceptLocalWrite) {
-						await cacheLocal.set(localKey, svg, Math.max(cacheSeconds, 259200));
+						await cacheLocal.set(localKey, svg, Math.max(freshSeconds, 259200));
 					}
 				},
 			),
@@ -633,7 +635,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
 
 		const freshCard = isSvg && !isErrorPayload && bodyText !== "";
 		if (freshCard) {
-			await setCachedRender("streak", cacheKey, bodyText, cacheSeconds);
+			await setCachedRender("streak", cacheKey, bodyText, freshSeconds);
 		}
 		diag.cache = {
 			...(diag.cache as Record<string, unknown>),
