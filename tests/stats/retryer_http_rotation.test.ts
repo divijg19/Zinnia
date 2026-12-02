@@ -2,6 +2,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { type FetcherFunction, retryer } from "../../stats/src/common/retryer";
 import { clearGlobalFetchMock, setGlobalFetchMock } from "../_testShim";
 
+vi.mock("../../lib/tokens", async (importOriginal) => {
+	const actual = await importOriginal<typeof import("../../lib/tokens")>();
+	return { ...actual, markPatExhaustedAsync: vi.fn() };
+});
+
 // Mirrors how stats' `request()` maps a raw fetch Response onto the
 // `{ data, statusText }` shape the retryer consumes. Derived from the real type
 // so this stub can never drift from it again.
