@@ -1,7 +1,8 @@
 import fs from "node:fs";
+import fsPromises from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { getCacheAdapterForService } from "../../lib/canonical/http_cache.js";
 
 describe("getCacheAdapterForService TTL enforcement (runtime shim)", () => {
@@ -15,6 +16,8 @@ describe("getCacheAdapterForService TTL enforcement (runtime shim)", () => {
 	});
 
 	afterEach(() => {
+		vi.restoreAllMocks();
+		vi.useRealTimers();
 		delete process.env.STREAK_CACHE_DIR;
 		fs.rmSync(cacheDir, { recursive: true, force: true });
 	});
@@ -27,20 +30,32 @@ describe("getCacheAdapterForService TTL enforcement (runtime shim)", () => {
 	});
 
 	it("treats an expired cached entry as a miss", async () => {
+		vi.useFakeTimers({ toFake: ["Date"] });
 		const cache = getCacheAdapterForService("streak");
 		const key = "streak:local:ttl:2";
 		await cache.set(key, "<svg>stale</svg>", 1);
 
-		// The temp dir holds exactly one entry (its meta file) after the single
-		// `set` above. Rewind its timestamp so the 1-second TTL has elapsed.
-		const dir = (process.env.STREAK_CACHE_DIR as string) ?? cacheDir;
-		const metas = fs.readdirSync(dir).filter((f) => f.endsWith(".meta.json"));
-		expect(metas).toHaveLength(1);
-		const metaFile = path.join(dir, metas[0] as string);
-		const meta = JSON.parse(fs.readFileSync(metaFile, "utf8"));
-		meta.ts = Date.now() - 10_000;
-		fs.writeFileSync(metaFile, JSON.stringify(meta), "utf8");
+		vi.setSystemTime(Date.now() + 1001);
 
+		expect(await cache.get(key)).toBeNull();
+	});
+
+	it("keeps the prior body and TTL when publishing a replacement fails", async () => {
+		vi.useFakeTimers({ toFake: ["Date"] });
+		const cache = getCacheAdapterForService("streak");
+		const key = "streak:local:interrupted-write";
+		await cache.set(key, "<svg>prior</svg>", 1);
+		const files = fs.readdirSync(cacheDir);
+		expect(files).toHaveLength(1);
+
+		const rename = vi
+			.spyOn(fsPromises, "rename")
+			.mockRejectedValueOnce(new Error("interrupted"));
+		await cache.set(key, "<svg>replacement</svg>", 3600);
+		expect(rename).toHaveBeenCalledOnce();
+		expect(fs.readdirSync(cacheDir)).toEqual(files);
+		expect(await cache.get(key)).toBe("<svg>prior</svg>");
+		vi.setSystemTime(Date.now() + 1001);
 		expect(await cache.get(key)).toBeNull();
 	});
 

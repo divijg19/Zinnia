@@ -1,85 +1,65 @@
 import { getCache } from "./cache.ts";
+import { DAY_MS, utcDateKey } from "./current_streak.ts";
+import type { ContributionDay } from "./types.ts";
 
-type ContribMeta = {
-	ts: number; // epoch ms when cached
-	lastDate?: string; // YYYY-MM-DD
-	lastFullResyncTs?: number;
+type Snapshot = {
+	v: 1;
+	days: ContributionDay[];
+	meta: { lastFullResyncTs: number };
 };
 
-const PAYLOAD_KEY = (username: string) => `streak:contribs:${username}`;
-const META_KEY = (username: string) => `streak:contribs:${username}:meta`;
+const snapshotKey = (username: string) => `streak:contribs:v1:${username}`;
+
+function hasCompleteDays(days: ContributionDay[]): boolean {
+	if (!Array.isArray(days)) return false;
+	const first = days[0]?.date;
+	if (typeof first !== "string" || !/^\d{4}-01-01$/.test(first)) return false;
+	const start = Date.parse(first);
+	return days.every(
+		(day, index) =>
+			day &&
+			day.date === utcDateKey(new Date(start + index * DAY_MS)) &&
+			Number.isSafeInteger(day.count) &&
+			day.count >= 0,
+	);
+}
 
 export async function readContribCache(
 	username: string,
-): Promise<{ days: any[]; meta: ContribMeta | null } | null> {
+): Promise<Snapshot | null> {
 	try {
-		const c = await getCache();
-		const raw = await c.get(PAYLOAD_KEY(username));
-		const rawMeta = await c.get(META_KEY(username));
+		const raw = await (await getCache()).get(snapshotKey(username));
 		if (!raw) return null;
-		const days = JSON.parse(raw);
-		let meta: ContribMeta | null = null;
-		if (rawMeta) {
-			try {
-				meta = JSON.parse(rawMeta);
-			} catch {
-				meta = null;
-			}
+		const record = JSON.parse(raw) as Snapshot;
+		if (
+			record?.v !== 1 ||
+			!Number.isFinite(record.meta?.lastFullResyncTs) ||
+			!hasCompleteDays(record.days)
+		) {
+			return null;
 		}
-		return { days, meta };
-	} catch (e) {
-		try {
-			if (process.env.STREAK_DEBUG === "1")
-				console.warn("contrib_cache: read failed", String(e));
-		} catch {}
+		return record;
+	} catch (error) {
+		if (process.env.STREAK_DEBUG === "1")
+			console.warn("streak: snapshot read failed", error);
 		return null;
 	}
 }
 
 export async function writeContribCache(
 	username: string,
-	days: any[],
-	meta: Partial<ContribMeta> = {},
-	ttlSeconds = 259200,
-) {
+	days: ContributionDay[],
+	meta: Snapshot["meta"],
+): Promise<void> {
 	try {
-		const c = await getCache();
-		await c.set(PAYLOAD_KEY(username), JSON.stringify(days), ttlSeconds);
-		// Ensure our generated `ts` (cache timestamp) overrides any provided
-		// value in `meta` by spreading `meta` first and placing `ts` last.
-		const fullMeta: ContribMeta = { ...(meta as ContribMeta), ts: Date.now() };
-		await c.set(META_KEY(username), JSON.stringify(fullMeta), ttlSeconds);
-	} catch (e) {
-		try {
-			if (process.env.STREAK_DEBUG === "1")
-				console.warn("contrib_cache: write failed", String(e));
-		} catch {}
+		const record: Snapshot = { v: 1, days, meta };
+		await (await getCache()).set(
+			snapshotKey(username),
+			JSON.stringify(record),
+			259200,
+		);
+	} catch (error) {
+		if (process.env.STREAK_DEBUG === "1")
+			console.warn("streak: snapshot write failed", error);
 	}
 }
-
-export async function clearContribCache(username: string) {
-	try {
-		const c = await getCache();
-		await c.set(PAYLOAD_KEY(username), JSON.stringify([]), 1);
-		await c.set(META_KEY(username), JSON.stringify({ ts: 0 }), 1);
-	} catch (_) {}
-}
-
-export async function readContribMeta(
-	username: string,
-): Promise<ContribMeta | null> {
-	try {
-		const c = await getCache();
-		const raw = await c.get(META_KEY(username));
-		if (!raw) return null;
-		try {
-			return JSON.parse(raw);
-		} catch {
-			return null;
-		}
-	} catch (_) {
-		return null;
-	}
-}
-
-export type { ContribMeta };

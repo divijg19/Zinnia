@@ -1,6 +1,7 @@
 {
 	"version": 2,
-	"buildCommand": "bun run build && bun run demo:build",
+	"installCommand": "bunx --package \"bun@$(cat .bun-version)\" bun install --frozen-lockfile",
+	"buildCommand": "bunx --package \"bun@$(cat .bun-version)\" bun run build:vercel",
 	"functions": {
 		"api/**/*.ts": {
 			"includeFiles": "{api/_build/trophy/**,streak/dist/**,leetcode/packages/core/dist/**}"

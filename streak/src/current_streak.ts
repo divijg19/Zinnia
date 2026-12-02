@@ -12,6 +12,8 @@
 // never be parsed as a date: its shape is CLDR data, not an API contract, and
 // a runtime with small-ICU data resolves every locale to `en-US`.
 
+export const DAY_MS = 86_400_000;
+
 /** YYYY-MM-DD day key derived from a Date in UTC. */
 export function utcDateKey(d: Date): string {
 	return d.toISOString().slice(0, 10);

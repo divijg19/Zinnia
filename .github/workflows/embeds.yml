@@ -50,10 +50,7 @@ jobs:
       - name: Setup Bun
         uses: oven-sh/setup-bun@v2
         with:
-          # Floating: CI tracks the current Bun release, so a toolchain
-          # change is picked up without editing a workflow. Reproducibility
-          # comes from bun.lock, which pins the dependency graph.
-          bun-version: latest
+          bun-version-file: .bun-version
 
       # The scripts only use bun built-ins and fetch, so there is nothing to
       # install: no `bun install` step, no lockfile, no cache.
