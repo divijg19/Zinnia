@@ -7,7 +7,9 @@ TypeScript monorepo, one deploy surface, no account of its own.
 Fork it, deploy your own instance to Vercel, and embed the cards:
 
 ```html
-<img src="https://YOUR-DEPLOYMENT.vercel.app/api/stats?username=YOUR_NAME&theme=watchdog" alt="GitHub Stats" />
+<a href="https://YOUR-DEPLOYMENT.vercel.app/embed-locked">
+  <img src="https://YOUR-DEPLOYMENT.vercel.app/api/stats?username=YOUR_NAME&amp;theme=watchdog" alt="GitHub Stats" />
+</a>
 ```
 
 Every card answers **200 with a renderable SVG**, carries an `ETag`, and
@@ -21,22 +23,9 @@ embed that shows nothing is a broken image on someone's profile.
 
 ## Deploy your own
 
-1. **Fork** the repository.
-2. **Create a Vercel project** from the fork. The build command is
-   `bun run build && bun run demo:build`.
-3. **Set `PAT_1`** to a GitHub token with read access to public data. Without
-   one, the stats, languages and trophy cards answer with an error card. (The
-   streak card falls back to the public contributions page; LeetCode needs no
-   token.)
-4. **Deploy.** Let Vercel's GitHub integration do it, or run
-   `bun run vercel:deploy` with `VERCEL_TOKEN` set.
-5. **Point the manifest at your instance.** `config/embeds.json` holds the
-   card URLs, and the warmer, the smoke check and CI all read it: set its
-   `baseUrl` to your deployment, `profile` to the public `OWNER/REPO` with
-   your profile README, and the `username` in each path to yours.
-6. **Optional: restrict your instance.** Set `EMBED_LOCK=1` in Vercel and
-   redeploy to serve only the cards listed in your manifest. See
-   [deployment locking](docs/EMBEDS.md#lock-a-deployment-to-its-own-cards).
+Fork the repository, import it into Vercel, and configure your token and
+manifest. See the [deployment guide](docs/DEPLOYMENT.md#deploy-your-own)
+for setup and optional deployment locking.
 
 ## Getting started
 

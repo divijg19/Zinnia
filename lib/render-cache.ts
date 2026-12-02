@@ -161,26 +161,24 @@ function enabled(): boolean {
 	return !(raw === "0" || raw === "false" || raw === "no" || raw === "off");
 }
 
-type MemoryEntry = { entry: CachedRender; expiresAtMs: number };
-const memory = new Map<string, MemoryEntry>();
+const memory = new Map<string, CachedRender>();
 const memoryKey = (service: string, cacheKey: string) =>
 	`${service}:${cacheKey}`;
 
 function readMemory(service: string, cacheKey: string): CachedRender | null {
 	const hit = memory.get(memoryKey(service, cacheKey));
 	if (!hit) return null;
-	if (Date.now() > hit.expiresAtMs) {
+	if (Date.now() > expiresAtFor(hit)) {
 		memory.delete(memoryKey(service, cacheKey));
 		return null;
 	}
-	return hit.entry;
+	return hit;
 }
 
 function writeMemory(
 	service: string,
 	cacheKey: string,
 	entry: CachedRender,
-	expiresAtMs: number,
 ): void {
 	const key = memoryKey(service, cacheKey);
 	const prefix = `${service}:`;
@@ -196,7 +194,7 @@ function writeMemory(
 			}
 		}
 	}
-	memory.set(key, { entry, expiresAtMs });
+	memory.set(key, entry);
 }
 
 /** Drop every process-local entry. Exported for tests. */
@@ -211,15 +209,17 @@ function toCachedRender(payload: KvPayload): CachedRender | null {
 		payload?.v !== 1 ||
 		typeof payload.svg !== "string" ||
 		!payload.svg ||
-		!Number.isFinite(Number(payload.ts))
+		!Number.isFinite(payload.ts) ||
+		!Number.isSafeInteger(payload.fresh) ||
+		payload.fresh < 0
 	) {
 		return null;
 	}
-	const ts = Number(payload.ts);
-	const fresh = Number.isFinite(Number(payload.fresh))
-		? Number(payload.fresh)
-		: 0;
-	return { svg: payload.svg, storedAtMs: ts, freshUntilMs: ts + fresh * 1000 };
+	return {
+		svg: payload.svg,
+		storedAtMs: payload.ts,
+		freshUntilMs: payload.ts + payload.fresh * 1000,
+	};
 }
 
 async function readKv(
@@ -246,18 +246,18 @@ async function readKv(
 async function writeKv(
 	service: string,
 	cacheKey: string,
-	svg: string,
+	entry: CachedRender,
 	freshSeconds: number,
 ): Promise<void> {
 	const creds = resolveKvCredentials();
-	if (!creds || !svg) return;
+	if (!creds) return;
 	const payload: KvPayload = {
 		v: 1,
-		ts: Date.now(),
-		fresh: Math.max(0, Math.floor(freshSeconds)),
-		svg,
+		ts: entry.storedAtMs,
+		fresh: freshSeconds,
+		svg: entry.svg,
 	};
-	const ttl = Math.max(1, Math.floor(freshSeconds) + STALE_WINDOW_SECONDS);
+	const ttl = freshSeconds + STALE_WINDOW_SECONDS;
 	try {
 		await upstashCallWithin(
 			creds.url,
@@ -280,7 +280,7 @@ function expiresAtFor(entry: CachedRender): number {
 
 /**
  * Read a render from every tier. Returns the cached body whether fresh or past
- * its freshness window; callers decide which it is.
+ * its freshness window, up to the end of the stale window.
  */
 export async function getCachedRender(
 	service: string,
@@ -290,12 +290,11 @@ export async function getCachedRender(
 	const fromMemory = readMemory(service, cacheKey);
 	if (fromMemory) return fromMemory;
 	const fromKv = await readKv(service, cacheKey);
-	if (!fromKv) return null;
-	// Promote, so the next request on this instance skips KV entirely.
-	const expiresAtMs = expiresAtFor(fromKv);
-	if (Date.now() <= expiresAtMs) {
-		writeMemory(service, cacheKey, fromKv, expiresAtMs);
-	}
+	// A render or another promotion can complete while the remote read is pending.
+	const current = readMemory(service, cacheKey);
+	if (!fromKv || Date.now() > expiresAtFor(fromKv)) return current;
+	if (current && current.storedAtMs >= fromKv.storedAtMs) return current;
+	writeMemory(service, cacheKey, fromKv);
 	return fromKv;
 }
 
@@ -307,13 +306,14 @@ export async function setCachedRender(
 ): Promise<void> {
 	if (!enabled() || !svg) return;
 	const now = Date.now();
+	const freshness = Math.max(0, Math.floor(freshSeconds));
 	const entry: CachedRender = {
 		svg,
 		storedAtMs: now,
-		freshUntilMs: now + Math.max(0, Math.floor(freshSeconds)) * 1000,
+		freshUntilMs: now + freshness * 1000,
 	};
-	writeMemory(service, cacheKey, entry, expiresAtFor(entry));
-	await writeKv(service, cacheKey, svg, freshSeconds);
+	writeMemory(service, cacheKey, entry);
+	await writeKv(service, cacheKey, entry, freshness);
 }
 
 /** An in-flight render attempt. Compared by identity, never by promise value. */

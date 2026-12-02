@@ -12,8 +12,10 @@ Data comes from the GitHub GraphQL API when a `PAT_*` is configured, with a publ
 
 The contribution cache supports incremental updates for 72 hours after a
 successful full GraphQL fetch (`STREAK_FULL_RESYNC_MS` overrides the interval).
-A missing year fails the refresh so the route can serve the last good SVG
-when available. A trailing-year scrape alone cannot verify full history.
+Each snapshot stores the validated days and the last full resync timestamp
+together. A missing day fails the refresh so the route can serve the last
+good SVG when available. A trailing-year scrape alone cannot verify full
+history.
 
 ## Parameters
 
