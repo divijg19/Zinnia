@@ -24,6 +24,10 @@
 			"destination": "/api/healthz"
 		},
 		{
+			"source": "/embed-locked",
+			"destination": "/embed-locked.html"
+		},
+		{
 			"source": "/(.*)",
 			"destination": "/api/$1"
 		}

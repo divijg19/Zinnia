@@ -8,6 +8,7 @@ import {
 	newDiag,
 	sendDebugJson,
 } from "../lib/debug.js";
+import { rejectLockedEmbed } from "../lib/embed-lock.js";
 import {
 	emptyRenderer,
 	handleRouteError,
@@ -43,6 +44,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
 	const diag = newDiag("leetcode");
 	try {
 		const url = safeUrl(req, "/api/leetcode");
+		if (rejectLockedEmbed(req, res, url, "/api/leetcode")) return;
 		debug = getDebugFlag(url);
 		const t0 = Date.now();
 		// path param support: /api/leetcode/<username>
