@@ -1,3 +1,4 @@
+import fs from "node:fs";
 import type { VercelRequest, VercelResponse } from "@vercel/node";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -119,4 +120,57 @@ describe("leetcode route hands the core a Cache-shaped object", () => {
 			"user-agent": "camo",
 		});
 	});
+
+	it.each(["hit", "stale", "miss"])(
+		"handles a missing core on a cache %s",
+		async (status) => {
+			vi.resetModules();
+			vi.stubEnv("RENDER_CACHE", "1");
+			try {
+				const { default: handler } = await import("../../api/leetcode.js");
+				const { renderCacheKey, setCachedRender } = await import(
+					"../../lib/render-cache.js"
+				);
+				const url =
+					"http://localhost/api/leetcode?username=missing-core&theme=radical";
+				if (status !== "miss") {
+					await setCachedRender(
+						"leetcode",
+						renderCacheKey(new URL(url)),
+						THEMELED_SVG,
+						status === "hit" ? 60 : 0,
+					);
+				}
+				const existsSync = fs.existsSync;
+				const bundleProbed = vi.fn(() => false);
+				const probe = vi
+					.spyOn(fs, "existsSync")
+					.mockImplementation((file) =>
+						String(file).endsWith("/leetcode/packages/core/dist/index.js")
+							? bundleProbed()
+							: existsSync(file),
+					);
+				try {
+					const res = makeRes();
+					await handler(makeReq(url), res as unknown as VercelResponse);
+					if (status === "miss") {
+						expect(res.send).toHaveBeenCalledWith(
+							expect.stringContaining("ZINNIA_ERR:LEETCODE_BUILD_MISSING"),
+						);
+					} else {
+						expect(res.send).toHaveBeenCalledWith(THEMELED_SVG);
+						expect(res.setHeader).toHaveBeenCalledWith(
+							"X-Cache-Status",
+							status,
+						);
+					}
+					expect(bundleProbed).toHaveBeenCalledTimes(status === "hit" ? 0 : 1);
+				} finally {
+					probe.mockRestore();
+				}
+			} finally {
+				vi.unstubAllEnvs();
+			}
+		},
+	);
 });

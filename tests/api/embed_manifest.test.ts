@@ -120,7 +120,7 @@ describe("the embedded cards answer the embed contract", () => {
 				body: CARD_SVG,
 				contentType: "image/svg+xml",
 			}),
-			renderTrophySVG: async () => CARD_SVG,
+			renderLocalTrophy: async () => CARD_SVG,
 			Generator: class {
 				verbose = false;
 				async generate() {
