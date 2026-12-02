@@ -51,10 +51,7 @@ jobs:
       - name: Setup Bun
         uses: oven-sh/setup-bun@v2
         with:
-          # Floating: CI tracks the current Bun release, so a toolchain
-          # change is picked up without editing a workflow. Reproducibility
-          # comes from bun.lock, which pins the dependency graph.
-          bun-version: latest
+          bun-version-file: .bun-version
 
       - name: Check the runtime matches engines.node
         run: |
@@ -87,7 +84,7 @@ jobs:
       - name: Setup Bun
         uses: oven-sh/setup-bun@v2
         with:
-          bun-version: latest
+          bun-version-file: .bun-version
 
       # The manifest of the cards in the profile README has to match the
       # README itself. A card that is embedded but not in the manifest is
@@ -115,10 +112,7 @@ jobs:
       - name: Setup Bun
         uses: oven-sh/setup-bun@v2
         with:
-          # Floating: CI tracks the current Bun release, so a toolchain
-          # change is picked up without editing a workflow. Reproducibility
-          # comes from bun.lock, which pins the dependency graph.
-          bun-version: latest
+          bun-version-file: .bun-version
 
       - name: Install dependencies
         run: bun install --frozen-lockfile
@@ -154,10 +148,7 @@ jobs:
       - name: Setup Bun
         uses: oven-sh/setup-bun@v2
         with:
-          # Floating: CI tracks the current Bun release, so a toolchain
-          # change is picked up without editing a workflow. Reproducibility
-          # comes from bun.lock, which pins the dependency graph.
-          bun-version: latest
+          bun-version-file: .bun-version
 
       - name: Install dependencies
         run: bun install --frozen-lockfile
@@ -193,10 +184,7 @@ jobs:
       - name: Setup Bun
         uses: oven-sh/setup-bun@v2
         with:
-          # Floating: CI tracks the current Bun release, so a toolchain
-          # change is picked up without editing a workflow. Reproducibility
-          # comes from bun.lock, which pins the dependency graph.
-          bun-version: latest
+          bun-version-file: .bun-version
 
       - name: Install dependencies
         run: bun install --frozen-lockfile

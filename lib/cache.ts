@@ -24,25 +24,16 @@ function serviceCacheDir(service: string): string | null {
 	return null;
 }
 
-async function ensureCacheDir(service: string): Promise<void> {
-	const dir = serviceCacheDir(service);
-	// If no directory configured, do not create a repo-level cache.
-	if (!dir) return;
+type CacheRecord = {
+	v: 1;
+	body: string;
+	etag: string;
+	ts: number;
+	ttl?: number;
+};
 
-	// During tests prefer not to create a repo-level `cache/` unless a
-	// service-specific env var is provided. Tests will typically set
-	// `<SERVICE>_CACHE_DIR` or `VITEST_WORKER_ID`.
-	if (
-		!process.env[`${service.toUpperCase()}_CACHE_DIR`] &&
-		(process.env.VITEST_WORKER_ID || process.env.NODE_ENV === "test")
-	) {
-		return;
-	}
-	try {
-		await fs.mkdir(dir, { recursive: true });
-	} catch (_e) {
-		// best-effort
-	}
+function recordPath(dir: string, key: string): string {
+	return path.join(dir, `${computeKeyFromUrl(key)}.v1.json`);
 }
 
 export async function writeCacheWithMeta(
@@ -52,47 +43,60 @@ export async function writeCacheWithMeta(
 	etag: string,
 	ttlSeconds?: number,
 ): Promise<void> {
+	let temporary: string | undefined;
 	try {
 		const dir = serviceCacheDir(service);
 		if (!dir) return; // filesystem cache disabled
 
-		await ensureCacheDir(service);
-		const key = computeKeyFromUrl(url);
-		const file = path.join(dir, `${key}.svg`);
-		const metaFile = path.join(dir, `${key}.meta.json`);
-		await fs.writeFile(file, body, "utf8");
-		const meta = { etag, ts: Date.now(), ttl: ttlSeconds };
-		await fs.writeFile(metaFile, JSON.stringify(meta), "utf8");
-	} catch (_e) {
+		if (
+			process.env[`${service.toUpperCase()}_CACHE_DIR`] ||
+			(!process.env.VITEST_WORKER_ID && process.env.NODE_ENV !== "test")
+		) {
+			await fs.mkdir(dir, { recursive: true });
+		}
+		const file = recordPath(dir, url);
+		temporary = `${file}.${crypto.randomUUID()}.tmp`;
+		const record: CacheRecord = {
+			v: 1,
+			body,
+			etag,
+			ts: Date.now(),
+			ttl: ttlSeconds,
+		};
+		await fs.writeFile(temporary, JSON.stringify(record), { flag: "wx" });
+		await fs.rename(temporary, file);
+		temporary = undefined;
+	} catch {
 		// best-effort
+	} finally {
+		if (temporary) await fs.unlink(temporary).catch(() => {});
 	}
 }
 
 export async function readCacheWithMeta(
 	service: string,
 	url: string,
-): Promise<{ body: string; etag?: string; ts?: number; ttl?: number } | null> {
+): Promise<Omit<CacheRecord, "v"> | null> {
 	try {
 		const dir = serviceCacheDir(service);
 		if (!dir) return null; // filesystem cache disabled
 
-		const key = computeKeyFromUrl(url);
-		const file = path.join(dir, `${key}.svg`);
-		const metaFile = path.join(dir, `${key}.meta.json`);
-		const body = await fs.readFile(file, "utf8");
-		try {
-			const raw = await fs.readFile(metaFile, "utf8");
-			const parsed = JSON.parse(raw);
-			return {
-				body,
-				etag: parsed.etag,
-				ts: parsed.ts,
-				ttl: parsed.ttl,
-			};
-		} catch (_e) {
-			return { body };
+		const record = JSON.parse(
+			await fs.readFile(recordPath(dir, url), "utf8"),
+		) as CacheRecord;
+		if (
+			record?.v !== 1 ||
+			typeof record.body !== "string" ||
+			typeof record.etag !== "string" ||
+			!Number.isFinite(record.ts) ||
+			(record.ttl !== undefined &&
+				(!Number.isFinite(record.ttl) || record.ttl < 0))
+		) {
+			return null;
 		}
-	} catch (_e) {
+		const { body, etag, ts, ttl } = record;
+		return { body, etag, ts, ttl };
+	} catch {
 		return null;
 	}
 }

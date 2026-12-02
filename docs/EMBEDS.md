@@ -119,24 +119,6 @@ profile README, and the card usernames to yours.
 
 ## Lock a deployment to its own cards
 
-Set `EMBED_LOCK=1` in Vercel for the deployment environments you want to lock,
-then redeploy. The manifest is the allowlist: other usernames and card options
-are denied before the application reads a render cache or calls an upstream
-service. Leave the variable unset to serve arbitrary cards.
-
-Denied image requests display an SVG explaining the restriction. Opening the
-denied URL in a browser leads to `/embed-locked`, which explains how to deploy a
-fork. To make a README image clickable, wrap it in a link; GitHub does not use
-links inside SVG images. For example:
-
-```markdown
-[![GitHub stats](https://YOUR-DEPLOYMENT.vercel.app/api/stats?username=YOUR_NAME)](https://YOUR-DEPLOYMENT.vercel.app/embed-locked)
-```
-
-Use the exact image URL from your manifest in the example. The denial SVG
-returns `200` so image proxies can display it; the `EMBED_LOCKED` marker tells
-the embed checks it is a denial. Denials and redirects are sent with
-`Cache-Control: no-store`.
-
-The lock does not verify which README embedded a public card. Existing copies
-in CDN or GitHub Camo caches may still be served until they expire or are purged.
+See [deployment locking](DEPLOYMENT.md#lock-a-deployment-to-its-own-cards)
+for setup and clickable README markup. Denied images return `200` so image
+proxies can display the SVG; the `EMBED_LOCKED` marker makes probe checks fail.
