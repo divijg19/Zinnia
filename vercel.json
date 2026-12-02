@@ -4,6 +4,7 @@
 	"buildCommand": "bunx --package \"bun@$(cat .bun-version)\" bun run build:vercel",
 	"functions": {
 		"api/**/*.ts": {
+			"installCommand": "",
 			"includeFiles": "{api/_build/trophy/**,streak/dist/**,leetcode/packages/core/dist/**}"
 		}
 	},

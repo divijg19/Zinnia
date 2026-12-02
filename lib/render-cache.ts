@@ -319,6 +319,8 @@ export async function setCachedRender(
 /** An in-flight render attempt. Compared by identity, never by promise value. */
 type InFlightSlot = {
 	promise: Promise<RenderedSvg>;
+	fullRefresh: boolean;
+	waitingFor?: InFlightSlot;
 	/** Set when this attempt can still write, but new requests may replace it. */
 	lateWriteTimer?: ReturnType<typeof setTimeout>;
 	persisting?: boolean;
@@ -412,18 +414,35 @@ function produceCoalesced(
 	coalesceKey: string,
 	produce: () => Promise<RenderedSvg>,
 	persist: (result: RenderedSvg) => Promise<void>,
+	fullRefresh: boolean,
 ): InFlightSlot {
 	const existing = inFlight.get(coalesceKey);
+	let prior: InFlightSlot | undefined;
 	if (existing) {
-		if (existing.lateWriteTimer === undefined) return existing;
+		if (existing.lateWriteTimer === undefined) {
+			if (!fullRefresh || existing.fullRefresh) return existing;
+			// A forced fetch must run even if an ordinary render is in flight.
+			// Let that render finish before the full refresh touches shared data.
+			prior = existing;
+		}
 		releaseInFlight(coalesceKey, existing);
 	}
 	// Start in a microtask so the slot is registered before the producer runs.
+	const start = () => {
+		if (prior && inFlight.get(coalesceKey) !== slot) {
+			throw new Error("queued full refresh was replaced");
+		}
+		slot.waitingFor = undefined;
+		return produce();
+	};
 	const slot: InFlightSlot = {
-		promise: Promise.resolve()
-			.then(produce)
+		fullRefresh,
+		waitingFor: prior,
+		promise: Promise.resolve(prior?.promise)
+			.then(start, start)
 			.then(async (result) => {
-				if (inFlight.get(coalesceKey) !== slot) return result;
+				const current = inFlight.get(coalesceKey);
+				if (current !== slot && current?.waitingFor !== slot) return result;
 				clearTimeout(slot.lateWriteTimer);
 				slot.lateWriteTimer = undefined;
 				// Keep sharing this attempt until the bounded KV write finishes.
@@ -465,9 +484,7 @@ function allowRenderRetry(coalesceKey: string, slot: InFlightSlot): void {
  * Always disposed by the
  * caller so a cache deadline can never hold the event loop open.
  *
- * Exported for routes that run their own render flow rather than the shared
- * one - the streak route does - so every card route answers inside the same
- * budget instead of only the ones that happen to use `renderWithFallback`.
+ * Also used by other work that needs a bounded response time.
  */
 export function withDeadline<T>(promise: Promise<T>, budgetMs: number) {
 	let timer: ReturnType<typeof setTimeout> | undefined;
@@ -516,6 +533,10 @@ export async function renderWithFallback(options: {
 	deadlineMs?: number;
 	/** Bypass a fresh hit without changing the cache identity or fallback. */
 	refresh?: boolean;
+	/** Bypass a fresh hit and require a full refresh rather than joining an ordinary render. */
+	fullRefresh?: boolean;
+	/** Publish an optional secondary snapshot only if this producer still owns the slot. */
+	storeFallback?: (svg: string) => Promise<void>;
 	/** Run independently without reading, sharing or storing cached data. */
 	bypassCache?: boolean;
 }): Promise<RenderOutcome> {
@@ -524,7 +545,12 @@ export async function renderWithFallback(options: {
 	const cached = bypassCache ? null : options.cached;
 	const budgetMs = options.deadlineMs ?? renderBudgetMs(Boolean(cached));
 
-	if (cached && !options.refresh && Date.now() < cached.freshUntilMs) {
+	if (
+		cached &&
+		!options.refresh &&
+		!options.fullRefresh &&
+		Date.now() < cached.freshUntilMs
+	) {
 		return {
 			svg: cached.svg,
 			status: "hit",
@@ -537,14 +563,19 @@ export async function renderWithFallback(options: {
 
 	const slot = bypassCache
 		? null
-		: produceCoalesced(coalesceKey, produce, async (result) => {
-				await setCachedRender(
-					service,
-					cacheKey,
-					typeof result === "string" ? result : result.svg,
-					freshSeconds,
-				);
-			});
+		: produceCoalesced(
+				coalesceKey,
+				produce,
+				async (result) => {
+					const svg = typeof result === "string" ? result : result.svg;
+					if (!svg) return;
+					await Promise.all([
+						setCachedRender(service, cacheKey, svg, freshSeconds),
+						options.storeFallback?.(svg),
+					]);
+				},
+				options.fullRefresh ?? false,
+			);
 	const { settled, dispose } = withDeadline(
 		slot ? slot.promise : produce(),
 		budgetMs,
@@ -569,12 +600,19 @@ export async function renderWithFallback(options: {
 		if (slot && err instanceof RenderDeadlineError) {
 			allowRenderRetry(coalesceKey, slot);
 		}
-		if (cached) {
+		// An ordinary render can finish and publish while a full refresh waits
+		// behind it. That snapshot is usable even if this request began cold.
+		const current = slot?.fullRefresh ? readMemory(service, cacheKey) : null;
+		const fallback =
+			current && (!cached || current.storedAtMs >= cached.storedAtMs)
+				? current
+				: cached;
+		if (fallback) {
 			return {
-				svg: cached.svg,
+				svg: fallback.svg,
 				status: "stale",
 				headers: {},
-				ageMs: Date.now() - cached.storedAtMs,
+				ageMs: Date.now() - fallback.storedAtMs,
 				deadlineExceeded: err instanceof RenderDeadlineError,
 			};
 		}

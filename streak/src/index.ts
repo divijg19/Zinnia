@@ -19,6 +19,7 @@ import { generateCard, generateErrorCard } from "./card.ts";
 import { convertHexColors, removeAnimations } from "./card_helpers.ts";
 import { fetchContributions } from "./fetcher.ts";
 import { DefaultLRU } from "./lru.ts";
+import { rasterizeStreakSvg } from "./rasterize.ts";
 import {
 	getContributionStats,
 	getWeeklyContributionStats,
@@ -31,6 +32,7 @@ import type { Output, Params } from "./types_public.ts";
 export async function generateOutput(
 	output: string | Stats,
 	params: Params | null = null,
+	rasterize = rasterizeStreakSvg,
 ): Promise<Output> {
 	params = params ?? {};
 	const requestedType = (params.type as string) ?? "svg";
@@ -54,8 +56,7 @@ export async function generateOutput(
 
 	if (requestedType === "png") {
 		try {
-			const { default: sharp } = await import("sharp");
-			const png = await sharp(Buffer.from(outSvg)).png().toBuffer();
+			const png = await rasterize(outSvg);
 			return { contentType: "image/png", body: png };
 		} catch (e) {
 			// If PNG conversion fails (sharp missing or runtime error), fall back to serving
@@ -82,6 +83,7 @@ export async function generateOutput(
 export async function renderForUser(
 	username: string,
 	params: Params = {},
+	rasterize = rasterizeStreakSvg,
 ): Promise<Output> {
 	if (!username)
 		return {
@@ -133,7 +135,7 @@ export async function renderForUser(
 							.map((s) => s.trim())
 							.filter(Boolean),
 					);
-		const out = await generateOutput(stats, params);
+		const out = await generateOutput(stats, params, rasterize);
 		// store in LRU for future hits (only cache svg/png bodies)
 		try {
 			if (out.contentType === "image/png") {

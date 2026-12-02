@@ -59,6 +59,9 @@ served render does not depend on the timing at all.
   replace a still-running producer. The old producer can warm the cache only
   within one cold-render budget after the deadline and only if no retry has
   replaced it. A cache write already in progress stays shared until it finishes.
+- Streak SVG renders use that shared flow. A `force_refresh=1` request waits
+  for an in-flight ordinary render, then runs a full fetch; overlapping full
+  refreshes share that fetch.
 - The render is kept for a further `STALE_WINDOW_SECONDS` (24h) past its
   freshness window, so an upstream outage degrades to an out-of-date card
   rather than a broken one.
