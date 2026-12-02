@@ -78,7 +78,7 @@ function configuredCards(): Set<string> | null {
 }
 
 const deniedSvg = statusCardSvg(
-	"This deployment serves only its owner's cards. Open the card URL for setup instructions.",
+	"Profile card blocked. See /embed-locked for self-hosting instructions.",
 	"ZINNIA_ERR:EMBED_LOCKED",
 	720,
 );

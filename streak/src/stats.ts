@@ -1,7 +1,5 @@
-import { resolveRealDays } from "./current_streak.ts";
+import { DAY_MS, resolveRealDays } from "./current_streak.ts";
 import type { ContributionDay } from "./types.ts";
-
-const DAY_MS = 24 * 60 * 60 * 1000;
 
 export type Stats = {
 	mode: string;

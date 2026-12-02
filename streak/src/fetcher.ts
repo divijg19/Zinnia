@@ -8,16 +8,12 @@ import {
 	markPatExhaustedAsync,
 } from "../../lib/tokens.js";
 import { readContribCache, writeContribCache } from "./contrib_cache.ts";
-import { sanitizeToToday } from "./current_streak.ts";
+import { DAY_MS, utcDateKey } from "./current_streak.ts";
 import type { ContributionDay } from "./types.ts";
 
 // Build GraphQL query for a year's contribution calendar and optional fields
 const yearQuery = (year: number) =>
 	`query($login: String!) { user(login: $login) { createdAt contributionsCollection(from: "${year}-01-01T00:00:00Z", to: "${year}-12-31T23:59:59Z") { contributionYears contributionCalendar { weeks { contributionDays { date contributionCount } } } } }`;
-
-// Ascending date comparator shared by every merge/sort of ContributionDay lists.
-const byDateAsc = (a: ContributionDay, b: ContributionDay) =>
-	a.date < b.date ? -1 : a.date > b.date ? 1 : 0;
 
 // Fetch helper shared by the scrape path (several sequential HTTP requests)
 // and the GraphQL path, so neither can hang the renderer. The timeout is
@@ -60,13 +56,13 @@ function parseContributionsHtml(text: string): ContributionDay[] {
 		while (m) {
 			const date = m[1];
 			const tip = (m[2] || "").replace(/\s+/g, " ").trim();
-			let count = 0;
-			if (/No contributions on/i.test(tip)) count = 0;
-			else {
-				const numMatch = tip.match(/([0-9]+) contribution/);
-				if (numMatch) count = Number(numMatch[1]);
+			const count = tip.match(/^([\d,]+|No) contributions? on\b/i)?.[1];
+			if (date && count) {
+				days.push({
+					date,
+					count: /^no$/i.test(count) ? 0 : Number(count.replaceAll(",", "")),
+				});
 			}
-			if (date) days.push({ date, count });
 			m = reTd.exec(text);
 		}
 	}
@@ -81,10 +77,10 @@ function parseContributionsHtml(text: string): ContributionDay[] {
 // API is reachable) through the current year and merge the results.
 async function scrapeContributionsFullHistory(
 	username: string,
+	today: string,
 ): Promise<ContributionDay[]> {
-	const thisYear = new Date().getUTCFullYear();
-	const todayISO = new Date().toISOString().slice(0, 10);
-	const byDate = new Map<string, number>();
+	const thisYear = Number(today.slice(0, 4));
+	const history: ContributionDay[] = [];
 
 	const userPath = encodeURIComponent(username);
 	const profile = await fetchWithTimeout(
@@ -103,21 +99,12 @@ async function scrapeContributionsFullHistory(
 			throw new Error(
 				`streak calendar unavailable for ${y} (HTTP ${resp.status})`,
 			);
-		const days = parseContributionsHtml(await resp.text()).filter(
-			({ date }) => date.startsWith(`${y}-`) && date <= todayISO,
+		history.push(
+			...completeYear(parseContributionsHtml(await resp.text()), y, today),
 		);
-		if (days.length === 0)
-			throw new Error(`streak calendar unavailable for ${y}`);
-		for (const { date, count } of days) {
-			byDate.set(date, count);
-		}
 	}
 
-	const days: ContributionDay[] = Array.from(byDate.entries()).map(
-		([date, count]) => ({ date, count }),
-	);
-	days.sort(byDateAsc);
-	return days;
+	return history;
 }
 
 type GraphQLVariables = Record<string, string | number | boolean | null>;
@@ -264,6 +251,7 @@ type GraphQLCalendar = {
 function calendarDays(
 	result: GraphQLCalendar | null,
 	year: number,
+	today: string,
 ): ContributionDay[] {
 	const weeks =
 		result?.data?.user?.contributionsCollection?.contributionCalendar?.weeks;
@@ -279,7 +267,7 @@ function calendarDays(
 			if (
 				!day ||
 				typeof day.date !== "string" ||
-				!Number.isInteger(day.contributionCount) ||
+				!Number.isSafeInteger(day.contributionCount) ||
 				day.contributionCount < 0
 			) {
 				throw new Error(`invalid streak calendar for ${year}`);
@@ -289,9 +277,41 @@ function calendarDays(
 			}
 		}
 	}
-	const clean = sanitizeToToday(days);
-	if (!clean.length) throw new Error(`streak calendar unavailable for ${year}`);
-	return clean;
+	return completeYear(days, year, today);
+}
+
+/** Both GitHub sources include pre-creation cells in the join year and may include future cells. */
+function completeYear(
+	days: ContributionDay[],
+	year: number,
+	today: string,
+): ContributionDay[] {
+	const first = `${year}-01-01`;
+	const last = `${year}-12-31` < today ? `${year}-12-31` : today;
+	const byDate = new Map<string, ContributionDay>();
+	for (const day of days) {
+		if (day.date < first || day.date > last) continue;
+		if (
+			byDate.has(day.date) ||
+			!Number.isSafeInteger(day.count) ||
+			day.count < 0
+		) {
+			throw new Error(`invalid streak calendar for ${year}: ${day.date}`);
+		}
+		byDate.set(day.date, day);
+	}
+	const complete: ContributionDay[] = [];
+	const end = Date.parse(last);
+	for (let time = Date.parse(first); time <= end; time += DAY_MS) {
+		const date = utcDateKey(new Date(time));
+		const day = byDate.get(date);
+		if (!day)
+			throw new Error(
+				`streak calendar unavailable for ${year}: missing ${date}`,
+			);
+		complete.push(day);
+	}
+	return complete;
 }
 
 export async function fetchContributions(
@@ -299,9 +319,10 @@ export async function fetchContributions(
 	options?: { forceRefresh?: boolean },
 ): Promise<ContributionDay[]> {
 	const forceRefresh = !!options?.forceRefresh;
-	const thisYear = new Date().getUTCFullYear();
+	const today = utcDateKey(new Date());
+	const thisYear = Number(today.slice(0, 4));
 	const patInfo = await getGithubPATWithKeyForServiceAsync("streak");
-	if (!patInfo) return scrapeContributionsFullHistory(username);
+	if (!patInfo) return scrapeContributionsFullHistory(username, today);
 
 	const fetchYear = (year: number): Promise<GraphQLCalendar | null> =>
 		doGraphQL(
@@ -314,23 +335,17 @@ export async function fetchContributions(
 		72 * 60 * 60 * 1000,
 	);
 	const cached = forceRefresh ? null : await readContribCache(username);
-	const lastFullResyncTs = cached?.meta?.lastFullResyncTs;
 	const now = Date.now();
-	const lastYear = Number(cached?.meta?.lastDate?.slice(0, 4));
+	const lastYear = Number(cached?.days.at(-1)?.date.slice(0, 4));
 	const incremental =
-		lastFullResyncTs !== undefined &&
-		Number.isFinite(lastFullResyncTs) &&
-		lastFullResyncTs <= now &&
-		now - lastFullResyncTs < fullResyncMs &&
-		lastYear >= 2005 &&
-		lastYear <= thisYear &&
-		Array.isArray(cached?.days) &&
-		cached.days.length > 0;
+		cached &&
+		cached.meta.lastFullResyncTs <= now &&
+		now - cached.meta.lastFullResyncTs < fullResyncMs &&
+		lastYear <= thisYear;
 
-	const byDate = new Map<string, number>();
 	const current = await fetchYear(thisYear);
 	if (!incremental && !current?.data?.user) {
-		return scrapeContributionsFullHistory(username);
+		return scrapeContributionsFullHistory(username, today);
 	}
 	const startYear = incremental
 		? lastYear
@@ -342,28 +357,22 @@ export async function fetchContributions(
 					(year) => Number.isInteger(year) && year >= 2005 && year <= thisYear,
 				),
 			);
-	const currentDays = calendarDays(current, thisYear);
-	if (incremental) {
-		// Replace fetched years rather than retaining dates from an older snapshot.
-		for (const day of cached.days) {
-			if (day.date < `${startYear}-01-01`) byDate.set(day.date, day.count);
-		}
-	}
+	const currentDays = calendarDays(current, thisYear, today);
+	// Replace fetched years rather than retaining dates from an older snapshot.
+	const history = incremental
+		? cached.days.filter((day) => day.date < `${startYear}-01-01`)
+		: [];
 	for (let year = startYear; year <= thisYear; year++) {
 		const days =
 			year === thisYear
 				? currentDays
-				: calendarDays(await fetchYear(year), year);
-		for (const { date, count } of days) byDate.set(date, count);
+				: calendarDays(await fetchYear(year), year, today);
+		history.push(...days);
 	}
 	// On any failed year, the render route can serve its last good SVG. Never
 	// persist or return a partial result as though the fetch had succeeded.
-	const clean = Array.from(byDate, ([date, count]) => ({ date, count })).sort(
-		byDateAsc,
-	);
-	await writeContribCache(username, clean, {
-		lastDate: clean.at(-1)?.date,
-		lastFullResyncTs: incremental ? lastFullResyncTs : Date.now(),
+	await writeContribCache(username, history, {
+		lastFullResyncTs: incremental ? cached.meta.lastFullResyncTs : Date.now(),
 	});
-	return clean;
+	return history;
 }

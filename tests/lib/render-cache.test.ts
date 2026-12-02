@@ -565,12 +565,68 @@ describe("renderWithFallback", () => {
 		process.env.UPSTASH_REST_TOKEN = "token";
 
 		const key = "/api/stats?username=heidi";
-		await setCachedRender("stats", key, "<svg>kv</svg>", 600);
+		let time = Date.now();
+		const clock = vi.spyOn(Date, "now").mockImplementation(() => time++);
+		try {
+			await setCachedRender("stats", key, "<svg>kv</svg>", 600);
+		} finally {
+			clock.mockRestore();
+		}
+		const memory = await getCachedRender("stats", key);
 		clearRenderMemory();
 
-		expect((await getCachedRender("stats", key))?.svg).toBe("<svg>kv</svg>");
+		expect(memory?.svg).toBe("<svg>kv</svg>");
+		expect(await getCachedRender("stats", key)).toEqual(memory);
 		expect(kv.calls.some((c) => c[0] === "SET")).toBe(true);
 		expect(kv.calls.some((c) => c[0] === "GET")).toBe(true);
+	});
+
+	it("keeps a newer render when a delayed KV read returns an older snapshot", async () => {
+		process.env.UPSTASH_REST_URL = KV_URL;
+		process.env.UPSTASH_REST_TOKEN = "token";
+		const kv = fakeKv();
+		vi.stubGlobal("fetch", kv.impl);
+		const key = "/api/stats?username=delayed-read";
+		await setCachedRender("stats", key, "<svg>older</svg>", 600);
+		clearRenderMemory();
+
+		const reading = Promise.withResolvers<void>();
+		const release = Promise.withResolvers<void>();
+		vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
+			const response = await kv.impl(url, init);
+			if (JSON.parse(String(init.body))[0] === "GET") {
+				reading.resolve();
+				await release.promise;
+			}
+			return response;
+		});
+		const delayed = getCachedRender("stats", key);
+		await reading.promise;
+		await setCachedRender("stats", key, "<svg>newer</svg>", 600);
+		release.resolve();
+
+		expect((await delayed)?.svg).toBe("<svg>newer</svg>");
+		expect((await getCachedRender("stats", key))?.svg).toBe("<svg>newer</svg>");
+	});
+
+	it("rejects a KV render beyond its stale window even if Redis still has it", async () => {
+		process.env.UPSTASH_REST_URL = KV_URL;
+		process.env.UPSTASH_REST_TOKEN = "token";
+		const kv = fakeKv();
+		vi.stubGlobal("fetch", kv.impl);
+		const key = "/api/stats?username=expired-kv";
+		await setCachedRender("stats", key, "<svg>expired</svg>", 600);
+		const ttl = Number(kv.calls[0]?.[4]);
+		expect(ttl).toBeGreaterThan(600);
+		const now = vi
+			.spyOn(Date, "now")
+			.mockReturnValue(Date.now() + ttl * 1000 + 1);
+		try {
+			expect(await getCachedRender("stats", key)).toBeNull();
+			expect(kv.calls.at(-1)?.[0]).toBe("GET");
+		} finally {
+			now.mockRestore();
+		}
 	});
 
 	it.each(["stats", "top-langs"])(

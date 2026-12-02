@@ -8,6 +8,7 @@
 	"scripts": {
 		"pretest": "bun run build",
 		"build": "bash scripts/build-shards.sh",
+		"build:vercel": "bun run build && bun run demo:build",
 		"demo:build": "bun scripts/generate-demo-assets.ts && bun scripts/build-demo.ts",
 		"demo:dev": "bun run demo:build && bunx serve public/demo",
 		"vercel:deploy": "vercel --prod --token $VERCEL_TOKEN --yes",
