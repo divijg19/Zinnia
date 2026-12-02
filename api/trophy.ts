@@ -7,6 +7,7 @@ import {
 	newDiag,
 	sendDebugJson,
 } from "../lib/debug.js";
+import { rejectLockedEmbed } from "../lib/embed-lock.js";
 import {
 	emptyRenderer,
 	handleRouteError,
@@ -268,6 +269,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
 	const diag = newDiag("trophy");
 	try {
 		const url = safeUrl(req, "/api/trophy");
+		if (rejectLockedEmbed(req, res, url, "/api/trophy")) return;
 		debug = getDebugFlag(url);
 		const t0 = Date.now();
 		username = getUsername(url, ["username", "user"]) ?? undefined;
