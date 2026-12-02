@@ -4,7 +4,7 @@
 
 |           | Runtime     | What it runs                                                                  |
 | --------- | ----------- | ----------------------------------------------------------------------------- |
-| Toolchain | **Bun**     | `bun install`, `bun build` (the five shards), the scripts, the demo generator |
+| Toolchain | **Bun**     | `bun install`, `bun build` (the four shards), the scripts, the demo generator |
 | Runtime   | **Node 26** | the deployed Vercel functions, and the process vitest runs in                 |
 
 `engines.node` is `26.x`, which is what Vercel deploys with, and every CI job
@@ -25,21 +25,18 @@ non-English `?locale=` renders English labels in production.
 
 ## The build
 
-`bun run build` runs five `bun build` shards concurrently through
+`bun run build` runs four `bun build` shards concurrently through
 `scripts/build-shards.sh`. Every shard emits ESM for Node with `--minify`,
 external source maps, code splitting, and package dependencies kept external
 (`--packages=external`), so runtime dependencies such as `sharp` resolve from
 `node_modules` instead of being inlined:
 
-| Entry point                           | Output                                |
-| ------------------------------------- | ------------------------------------- |
-| `leetcode/packages/core/src/index.ts` | `leetcode/packages/core/dist`         |
-| `trophy/src/renderer.ts`              | `api/_build/trophy`                   |
-| `streak/src/index.ts`                 | `streak/dist` and `api/_build/streak` |
-| `stats/src/index.ts`                  | `stats/api`                           |
-
-`streak` is built to two locations because the renderer loaders probe both;
-the two bundles are byte-identical.
+| Entry point                           | Output                        |
+| ------------------------------------- | ----------------------------- |
+| `leetcode/packages/core/src/index.ts` | `leetcode/packages/core/dist` |
+| `trophy/src/renderer.ts`              | `api/_build/trophy`           |
+| `streak/src/index.ts`                 | `streak/dist`                 |
+| `stats/src/index.ts`                  | `stats/api`                   |
 
 Vercel runs `bun run build && bun run demo:build` and ships the bundles
 through `includeFiles` in `vercel.json`. To deploy by hand, set `VERCEL_TOKEN`
@@ -80,7 +77,7 @@ code, not functions.
 | Job                      | What it does                                                  |
 | ------------------------ | ------------------------------------------------------------- |
 | Lint and typecheck       | biome, then `tsc --noEmit`                                    |
-| Build shards             | the five shards, uploaded as an artifact                      |
+| Build shards             | the four shards, uploaded as an artifact                      |
 | Tests                    | vitest, with the build outputs from the previous job          |
 | Demo build + determinism | builds the demo twice and diffs the checksums, then smokes it |
 | Embed manifest           | the manifest against the profile README                       |

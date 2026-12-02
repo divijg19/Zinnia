@@ -39,7 +39,7 @@ embed that shows nothing is a broken image on someone's profile.
 
 ```sh
 bun install --frozen-lockfile   # dependencies
-bun run build                   # the five card shards
+bun run build                   # the four build shards
 bun run demo:build              # prerender the demo assets and bundle the demo page
 bun run lint                    # biome + tsc
 bun run test                    # rebuild, then run vitest

@@ -35,9 +35,8 @@ import {
 	setShortCacheHeaders,
 } from "./_utils.js";
 
-// renderer will be loaded from an API-local build folder at runtime; fall back to
-// package src/dist during development. We dynamically import to avoid static
-// resolution failures in serverless bundles.
+// Load the canonical streak/dist bundle at runtime. Vercel includes it
+// explicitly because this dynamic import is not traced.
 type StreakRenderer = (
 	user: string,
 	params: Record<string, string>,
@@ -52,24 +51,15 @@ let _renderForUser: StreakRenderer | undefined;
 async function loadStreakRenderer(): Promise<StreakRenderer> {
 	if (_renderForUser) return _renderForUser;
 	try {
+		const compiled = resolveCompiledHandler(
+			import.meta.url,
+			"..",
+			"streak",
+			"dist",
+			"index.js",
+		);
 		// If a compiled API handler exists, prefer that path for production builds.
 		try {
-			const compiled =
-				resolveCompiledHandler(
-					import.meta.url,
-					"..",
-					"streak",
-					"dist",
-					"index.js",
-				) ||
-				resolveCompiledHandler(
-					import.meta.url,
-					"..",
-					"api",
-					"_build",
-					"streak",
-					"index.js",
-				);
 			if (compiled) {
 				const mod = (await importByPath(compiled)) as any;
 				try {
@@ -141,25 +131,8 @@ async function loadStreakRenderer(): Promise<StreakRenderer> {
 				}
 			} catch {}
 		}
-		// Prefer compiled renderer in streak/dist or api/_build/streak
-		const found =
-			resolveCompiledHandler(
-				import.meta.url,
-				"..",
-				"streak",
-				"dist",
-				"index.js",
-			) ||
-			resolveCompiledHandler(
-				import.meta.url,
-				"..",
-				"api",
-				"_build",
-				"streak",
-				"index.js",
-			);
-		if (found) {
-			const mod = (await importByPath(found)) as any;
+		if (compiled) {
+			const mod = (await importByPath(compiled)) as any;
 			try {
 				if (process.env.STREAK_DEBUG === "1") {
 					console.debug("streak: imported module keys ->", Object.keys(mod));
@@ -192,7 +165,7 @@ async function loadStreakRenderer(): Promise<StreakRenderer> {
 					};
 				};
 				try {
-					(globalThis as any).__STREAK_RENDERER_SPEC = found;
+					(globalThis as any).__STREAK_RENDERER_SPEC = compiled;
 				} catch {}
 				return _renderForUser;
 			}
