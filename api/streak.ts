@@ -1,4 +1,8 @@
 import type { VercelRequest, VercelResponse } from "@vercel/node";
+import {
+	minimalFallbackSvg,
+	renderFallbackSvg,
+} from "../lib/canonical/fallback-card.js";
 import { getDebugFlag, newDiag, sendDebugJson } from "../lib/debug.js";
 import {
 	handleRouteError,
@@ -193,47 +197,23 @@ async function loadStreakRenderer(): Promise<StreakRenderer> {
 			);
 		} catch {}
 
-		try {
-			const { renderFallbackSvg } = await import(
-				"../lib/canonical/fallback-card.js"
-			);
-			_renderForUser = async (user: string) => {
-				const svg = await renderFallbackSvg(user);
-				return { status: 200, body: svg, contentType: "image/svg+xml" };
-			};
-			return _renderForUser;
-		} catch (e2) {
-			try {
-				console.warn("streak: fallback renderer unavailable", e2);
-			} catch {}
-		}
-
-		// If all recovery attempts fail, provide a minimal deterministic SVG
-		// renderer as a last-resort so embeds remain functional in dev/CI.
-		try {
-			console.warn("streak: using minimal inline fallback renderer");
-		} catch {}
 		_renderForUser = async (user: string) => {
-			const escaped = String(user).replace(/[&<>"'`]/g, (s) => {
-				switch (s) {
-					case "&":
-						return "&amp;";
-					case "<":
-						return "&lt;";
-					case ">":
-						return "&gt;";
-					case '"':
-						return "&quot;";
-					case "'":
-						return "&#39;";
-					default:
-						return s;
-				}
-			});
-			const svg = `<?xml version="1.0" encoding="UTF-8"?>\n<svg xmlns="http://www.w3.org/2000/svg" width="600" height="60" viewBox="0 0 600 60" role="img" aria-label="Streak for ${escaped}"><title>Streak for ${escaped}</title><rect width="100%" height="100%" fill="#0f172a"/><text x="50%" y="50%" dominant-baseline="middle" text-anchor="middle" fill="#ffffff" font-family="Segoe UI, Ubuntu, Sans-Serif" font-size="14">Streak for ${escaped}</text></svg>`;
+			const { svg } = await renderStreakFallback(user);
 			return { status: 200, body: svg, contentType: "image/svg+xml" };
 		};
 		return _renderForUser;
+	}
+}
+
+async function renderStreakFallback(user: string) {
+	try {
+		return { svg: await renderFallbackSvg(user), renderer: "fallback" };
+	} catch (error) {
+		console.warn("streak: fallback render failed", error);
+		return {
+			svg: minimalFallbackSvg(user),
+			renderer: "minimal-inline-fallback",
+		};
 	}
 }
 
@@ -266,135 +246,26 @@ async function produceStreak(
 		const paramsObj = Object.fromEntries(url.searchParams);
 		const renderer = await loadStreakRenderer();
 
-		// Ensure outgoing GraphQL POST bodies do not include internal keys
-		// (e.g. __patKey) that can cause GitHub's parser to error. We wrap
-		// global fetch once to sanitize request bodies targeting the
-		// GitHub GraphQL endpoint.
-		try {
-			const g = globalThis as any;
-			if (!g.__zinnia_fetch_sanitized && typeof g.fetch === "function") {
-				const origFetch = g.fetch.bind(g);
-				g.fetch = async (input: any, init?: any) => {
-					try {
-						let url = input;
-						if (
-							typeof input === "object" &&
-							input &&
-							typeof input.url === "string"
-						) {
-							url = input.url;
-						}
-						const urlStr = String(url);
-						const isGraphql = urlStr.includes("api.github.com/graphql");
-						if (
-							isGraphql &&
-							init &&
-							(init.method || "GET").toString().toUpperCase() === "POST" &&
-							init.body
-						) {
-							try {
-								let bodyStr = init.body;
-								if (typeof bodyStr !== "string") {
-									if (bodyStr instanceof Uint8Array)
-										bodyStr = new TextDecoder().decode(bodyStr);
-									else bodyStr = JSON.stringify(bodyStr);
-								}
-								const parsed = JSON.parse(bodyStr);
-								if (parsed?.variables && typeof parsed.variables === "object") {
-									let changed = false;
-									for (const k of Object.keys(parsed.variables)) {
-										if (k.startsWith("__")) {
-											delete parsed.variables[k];
-											changed = true;
-										}
-									}
-									if (changed) {
-										init = { ...(init || {}), body: JSON.stringify(parsed) };
-									}
-								}
-							} catch {
-								/* ignore parse errors and leave body as-is */
-							}
-						}
-						return origFetch(input, init);
-					} catch (_e) {
-						return origFetch(input, init);
-					}
-				};
-				g.__zinnia_fetch_sanitized = true;
-			}
-		} catch {
-			/* defensive: don't let sanitizer break the handler */
-		}
-		if (typeof renderer !== "function") {
-			throw new Error("streak renderer not available");
-		}
 		// The compiled renderer takes `(username, params)`. The loader
 		// normalizes the module shapes around it, so the call has one form.
 		// A renderer that answers with a parser error is caught by the
 		// defensive check below, which falls back to the canonical card.
-		const out = await renderer(
-			user as string,
-			paramsObj as Record<string, string>,
-		);
+		const out = await renderer(user, paramsObj);
 
 		// Defensive: some renderer bundles may embed textual error SVGs
 		// when an internal parser fails (example: "Expected NAME...").
 		// Detect those cases and try the canonical fallback renderer so
 		// consumers receive a clean, deterministic SVG instead of an
 		// error annotation.
-		try {
-			const bodyStr = typeof out.body === "string" ? out.body : "";
-			if (
-				out.contentType === "image/svg+xml" &&
-				bodyStr &&
-				/Expected\s+NAME|Expected\s+\w+,\s+actual/i.test(bodyStr)
-			) {
-				try {
-					console.warn(
-						"streak: renderer produced error SVG, attempting fallback",
-					);
-				} catch {}
-				try {
-					const lb = await import("../lib/canonical/fallback-card.js");
-					if (lb && typeof lb.renderFallbackSvg === "function") {
-						const svg = await lb.renderFallbackSvg(user as string);
-						try {
-							res.setHeader("X-Streak-Renderer", "fallback");
-						} catch {}
-						return sendShortSvg(res, svg, 60);
-					}
-				} catch (e) {
-					try {
-						console.warn("streak: fallback render failed", String(e));
-					} catch {}
-				}
-
-				// final-resort minimal inline SVG
-				const escaped = String(user).replace(/[&<>"']/g, (s) => {
-					switch (s) {
-						case "&":
-							return "&amp;";
-						case "<":
-							return "&lt;";
-						case ">":
-							return "&gt;";
-						case '"':
-							return "&quot;";
-						case "'":
-							return "&#39;";
-						default:
-							return s;
-					}
-				});
-				const svg = `<?xml version="1.0" encoding="UTF-8"?>\n<svg xmlns="http://www.w3.org/2000/svg" width="600" height="60" viewBox="0 0 600 60" role="img" aria-label="Streak for ${escaped}"><title>Streak for ${escaped}</title><rect width="100%" height="100%" fill="#0f172a"/><text x="50%" y="50%" dominant-baseline="middle" text-anchor="middle" fill="#ffffff" font-family="Segoe UI, Ubuntu, Sans-Serif" font-size="14">Streak for ${escaped}</text></svg>`;
-				try {
-					res.setHeader("X-Streak-Renderer", "minimal-inline-fallback");
-				} catch {}
-				return sendShortSvg(res, svg, 60);
-			}
-		} catch {
-			// ignore detection errors and continue to normal flow
+		if (
+			out.contentType === "image/svg+xml" &&
+			typeof out.body === "string" &&
+			/Expected\s+NAME|Expected\s+\w+,\s+actual/i.test(out.body)
+		) {
+			console.warn("streak: renderer produced error SVG, attempting fallback");
+			const fallback = await renderStreakFallback(user);
+			res.setHeader("X-Streak-Renderer", fallback.renderer);
+			return sendShortSvg(res, fallback.svg, 60);
 		}
 		if (out.status) res.status(out.status);
 

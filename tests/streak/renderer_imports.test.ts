@@ -1,8 +1,10 @@
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { minimalFallbackSvg } from "../../lib/canonical/fallback-card.js";
 import {
 	clearGlobalFetchMock,
+	headerValue,
 	makeFetchResolved,
 	makeReq,
 	makeRes,
@@ -78,7 +80,9 @@ async function renderThrough(handler: any): Promise<string> {
 	const req: any = makeReq("/api/streak?user=test");
 	req.query = { user: "test" };
 	const res: any = makeRes();
+	const originalFetch = globalThis.fetch;
 	await handler(req, res);
+	expect(globalThis.fetch).toBe(originalFetch);
 	return res.send.mock.calls[0]?.[0] as string;
 }
 
@@ -94,7 +98,7 @@ describe("renderer import permutations", () => {
 	});
 
 	it("accepts a compiled handler exported as default", async () => {
-		// The shape the shard actually ships: a request handler.
+		// Compatibility shape for request-handler bundles.
 		const handler = await loadHandlerWithMocks("../../streak/dist/index", {
 			default: async () => new Response("<svg>DEFAULT-HANDLER</svg>"),
 		});
@@ -118,6 +122,28 @@ describe("renderer import permutations", () => {
 			nothing: true,
 		});
 		const out = await renderThrough(handler);
-		expect(out).toContain("<svg");
+		expect(out).toContain("Streak for test");
+	});
+
+	it("serves a short-lived fallback when a renderer returns a parser error", async () => {
+		const handler = await loadHandlerWithMocks("../../streak/dist/index", {
+			renderForUser: async () => ({
+				contentType: "image/svg+xml",
+				body: "<svg>Expected NAME</svg>",
+			}),
+		});
+		const res = makeRes();
+		await handler(makeReq("/api/streak?user=test"), res);
+
+		expect(res._body()).toContain("Streak for test");
+		expect(res._body()).not.toContain("Expected NAME");
+		expect(headerValue(res, "X-Streak-Renderer")).toBe("fallback");
+		expect(headerValue(res, "Cache-Control")).toContain("max-age=60");
+	});
+
+	it("keeps the minimal fallback usable as an embed", () => {
+		const svg = minimalFallbackSvg("test");
+		expect(svg).toContain('viewBox="0 0 600 60"');
+		expect(svg).toContain("<title>Streak for test</title>");
 	});
 });
