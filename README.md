@@ -34,6 +34,9 @@ embed that shows nothing is a broken image on someone's profile.
    card URLs, and the warmer, the smoke check and CI all read it: set its
    `baseUrl` to your deployment, `profile` to the public `OWNER/REPO` with
    your profile README, and the `username` in each path to yours.
+6. **Optional: restrict your instance.** Set `EMBED_LOCK=1` in Vercel and
+   redeploy to serve only the cards listed in your manifest. See
+   [deployment locking](docs/EMBEDS.md#lock-a-deployment-to-its-own-cards).
 
 ## Getting started
 

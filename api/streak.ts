@@ -4,6 +4,7 @@ import {
 	renderFallbackSvg,
 } from "../lib/canonical/fallback-card.js";
 import { getDebugFlag, newDiag, sendDebugJson } from "../lib/debug.js";
+import { rejectLockedEmbed } from "../lib/embed-lock.js";
 import { handleRouteError, validationFailure } from "../lib/errors.js";
 import {
 	importByPath,
@@ -252,6 +253,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
 	try {
 		const t0 = Date.now();
 		const url = safeUrl(req, "/api/streak");
+		if (rejectLockedEmbed(req, res, url, "/api/streak")) return;
 		const debug = getDebugFlag(url);
 		const user = getUsername(url, ["username", "user"]);
 		if (!user) {

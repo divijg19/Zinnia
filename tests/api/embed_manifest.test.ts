@@ -142,37 +142,83 @@ describe("the embedded cards answer the embed contract", () => {
 		}
 	});
 
-	it("answers every embedded card with a renderable card", async () => {
-		const manifest = await loadManifest("config/embeds.json");
-		for (const embed of manifest.embeds) {
-			const route = routeOf(embed.path);
-			const driver = DRIVERS[route];
-			if (!driver) {
-				throw new Error(`no contract driver for '${embed.name}' (${route})`);
-			}
-			const handler = await driver();
-			const res = makeRes();
-			const started = Date.now();
-			await handler(
-				makeReq(embed.path) as unknown as VercelRequest,
-				res as unknown as VercelResponse,
-			);
-			const ms = Date.now() - started;
-			const body = String(res.send.mock.calls[0]?.[0] ?? "");
+	it.each(["", "1"])(
+		"answers every embedded card with EMBED_LOCK=%j",
+		async (lock) => {
+			const previous = process.env.EMBED_LOCK;
+			process.env.EMBED_LOCK = lock;
+			try {
+				const manifest = await loadManifest("config/embeds.json");
+				for (const embed of manifest.embeds) {
+					const route = routeOf(embed.path);
+					const driver = DRIVERS[route];
+					if (!driver) {
+						throw new Error(
+							`no contract driver for '${embed.name}' (${route})`,
+						);
+					}
+					const handler = await driver();
+					const res = makeRes();
+					const started = Date.now();
+					await handler(
+						makeReq(
+							lock ? `${embed.path}&_cb=probe&_refresh=1` : embed.path,
+						) as unknown as VercelRequest,
+						res as unknown as VercelResponse,
+					);
+					const ms = Date.now() - started;
+					const body = String(res.send.mock.calls[0]?.[0] ?? "");
 
-			const problems = checkCardResponse({
-				status: res._status(),
-				contentType: headerValue(res, "content-type") ?? "",
-				etag: headerValue(res, "etag") ?? "",
-				cacheControl: headerValue(res, "cache-control") ?? "",
-				body,
-				ms,
-				budgetMs: 5000,
-			});
-			expect(
-				problems,
-				`${embed.name} (${embed.path}): ${problems.join("; ")}`,
-			).toEqual([]);
+					const problems = checkCardResponse({
+						status: res._status(),
+						contentType: headerValue(res, "content-type") ?? "",
+						etag: headerValue(res, "etag") ?? "",
+						cacheControl: headerValue(res, "cache-control") ?? "",
+						body,
+						ms,
+						budgetMs: 5000,
+					});
+					expect(
+						problems,
+						`${embed.name} (${embed.path}): ${problems.join("; ")}`,
+					).toEqual([]);
+				}
+			} finally {
+				if (previous === undefined) delete process.env.EMBED_LOCK;
+				else process.env.EMBED_LOCK = previous;
+			}
+		},
+	);
+
+	it("denies unlisted accounts on every route before cache or renderer work", async () => {
+		vi.stubEnv("EMBED_LOCK", "1");
+		vi.stubEnv("RENDER_CACHE", "1");
+		vi.stubEnv("UPSTASH_REST_URL", "https://kv.test");
+		vi.stubEnv("UPSTASH_REST_TOKEN", "test-token");
+		const kvFetch = vi.fn();
+		vi.stubGlobal("fetch", kvFetch);
+		try {
+			for (const [route, driver] of Object.entries(DRIVERS)) {
+				const handler = await driver();
+				const res = makeRes();
+				await handler(
+					makeReq(
+						`/api/${route}?username=someone-else&_cb=probe`,
+					) as unknown as VercelRequest,
+					res as unknown as VercelResponse,
+				);
+				expect(res._status()).toBe(200);
+				expect(res._body()).toContain("ZINNIA_ERR:EMBED_LOCKED");
+				expect(headerValue(res, "content-type")).toContain("image/svg+xml");
+				expect(headerValue(res, "cache-control")).toBe("no-store");
+			}
+			expect(kvFetch).not.toHaveBeenCalled();
+			expect(fetchStats).not.toHaveBeenCalled();
+			expect(fetchTopLanguages).not.toHaveBeenCalled();
+			expect(loaderMocks.importByPath).not.toHaveBeenCalled();
+		} finally {
+			vi.unstubAllGlobals();
+			vi.unstubAllEnvs();
 		}
 	});
 });
