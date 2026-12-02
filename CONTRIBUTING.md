@@ -13,7 +13,7 @@ Two runtimes, with a line between them:
 
 |           | Runtime     | What it runs                                                                  |
 | --------- | ----------- | ----------------------------------------------------------------------------- |
-| Toolchain | **Bun**     | `bun install`, `bun build` (the four shards), the scripts, the demo generator |
+| Toolchain | **Bun**     | `bun install`, `bun build` (renderer shards), the scripts, the demo generator |
 | Runtime   | **Node 26** | the deployed Vercel functions, and the process vitest runs in                 |
 
 `bunx vitest` still runs the tests on Node, because vitest does. Running them
@@ -46,16 +46,13 @@ Then open `http://localhost:3000/api/stats?username=divijg19`. For the theme gal
 
 ## Build
 
-`bun run build` runs four `bun build` shards concurrently via `scripts/build-shards.sh`. Every shard emits ESM for Node with `--minify`, external source maps, code splitting, and package dependencies kept external (`--packages=external`), so runtime deps such as `sharp` and `dotenv` resolve from `node_modules` instead of being inlined:
+`bun run build` runs three renderer shards concurrently via `scripts/build-shards.sh`. See the [deployment guide](docs/DEPLOYMENT.md#the-build) for how Vercel packages them.
 
 | Entry point                           | Output                        |
 | ------------------------------------- | ----------------------------- |
 | `leetcode/packages/core/src/index.ts` | `leetcode/packages/core/dist` |
 | `trophy/src/renderer.ts`              | `api/_build/trophy`           |
 | `streak/src/index.ts`                 | `streak/dist`                 |
-| `stats/src/index.ts`                  | `stats/api`                   |
-
-`streak` is built to two locations because the renderer loaders probe both; the two bundles are byte-identical.
 
 Vercel runs `bun run build && bun run demo:build` and ships the bundles through `includeFiles` in `vercel.json`. To deploy by hand, set `VERCEL_TOKEN` and run `bun run vercel:deploy`.
 

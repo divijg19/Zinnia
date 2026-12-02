@@ -3,19 +3,9 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { mockCardModuleFactory, restoreMocks } from "../_mockHelpers";
 import { makeReq, makeRes } from "../_testShim";
 
-/** Local renderer behind the loader mock (skips the compiled path). */
-function mockLocalRenderer(renderTrophySVG: () => Promise<string> | string) {
-	let calls = 0;
+function mockLocalRenderer(renderLocalTrophy: () => Promise<string> | string) {
 	const loaderMock = () => ({
-		resolveCompiledHandler: () => {
-			calls += 1;
-			// No compiled handler on call 1 (falls to local path); local
-			// renderer on later calls.
-			return calls === 1 ? null : "/fake/local-trophy.js";
-		},
-		importByPath: async () => ({ renderTrophySVG }),
-		pickHandlerFromModule: () => null,
-		invokePossibleRequestHandler: async () => null,
+		importByPath: async () => ({ renderLocalTrophy }),
 	});
 	vi.doMock("../../lib/loader/index.js", loaderMock);
 	vi.doMock("../../lib/loader/index", loaderMock);

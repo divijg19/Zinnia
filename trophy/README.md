@@ -6,7 +6,9 @@ Vendored from [ryo-ma/github-profile-trophy](https://github.com/ryo-ma/github-pr
 
 ## Route
 
-`/api/trophy?username=…` serves `api/trophy.ts`, which calls `renderTrophySVG` in `src/renderer.ts`.
+`/api/trophy?username=…` serves `api/trophy.ts`, which calls the compiled
+`renderLocalTrophy` export from `src/renderer.ts`. The standalone handler
+uses the same live renderer and calls `renderTrophySVG` for its no-token preview.
 
 Responses are cached under `TROPHY_CACHE_SECONDS` (fallback `86400`) and follow the always-200 plus ETag contract.
 
