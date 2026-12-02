@@ -28,8 +28,6 @@ build trophy/src/renderer.ts api/_build/trophy &
 pids+=($!)
 build streak/src/index.ts streak/dist &
 pids+=($!)
-build stats/src/index.ts stats/api &
-pids+=($!)
 
 for pid in "${pids[@]}"; do
 	if ! wait "$pid"; then

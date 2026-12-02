@@ -43,7 +43,7 @@ should open instructions.
 
 |           | Runtime     | What it runs                                                                  |
 | --------- | ----------- | ----------------------------------------------------------------------------- |
-| Toolchain | **Bun**     | `bun install`, `bun build` (the four shards), the scripts, the demo generator |
+| Toolchain | **Bun**     | `bun install`, `bun build` (renderer shards), the scripts, the demo generator |
 | Runtime   | **Node 26** | the deployed Vercel functions, and the process vitest runs in                 |
 
 `engines.node` is `26.x`, which is what Vercel deploys with, and every CI job
@@ -69,7 +69,7 @@ non-English `?locale=` renders English labels in production.
 
 ## The build
 
-`bun run build` runs four `bun build` shards concurrently through
+`bun run build` runs three `bun build` shards concurrently through
 `scripts/build-shards.sh`. Every shard emits ESM for Node with `--minify`,
 external source maps, code splitting, and package dependencies kept external
 (`--packages=external`), so runtime dependencies such as `sharp` resolve from
@@ -80,11 +80,12 @@ external source maps, code splitting, and package dependencies kept external
 | `leetcode/packages/core/src/index.ts` | `leetcode/packages/core/dist` |
 | `trophy/src/renderer.ts`              | `api/_build/trophy`           |
 | `streak/src/index.ts`                 | `streak/dist`                 |
-| `stats/src/index.ts`                  | `stats/api`                   |
 
-Vercel invokes `build:vercel` with the selected Bun and ships the bundles
-through `includeFiles` in `vercel.json`. To deploy by hand, set `VERCEL_TOKEN`
-and run `bun run vercel:deploy`.
+Vercel invokes `build:vercel` with the selected Bun. Each renderer bundle
+is included only in the function that loads it through `includeFiles` in
+`vercel.json`. Stats and top languages use imports from `stats/src/` rather
+than a separate renderer bundle. To deploy by hand, set `VERCEL_TOKEN` and
+run `bun run vercel:deploy`.
 
 ## The functions
 
@@ -121,7 +122,7 @@ code, not functions.
 | Job                      | What it does                                                  |
 | ------------------------ | ------------------------------------------------------------- |
 | Lint and typecheck       | biome, then `tsc --noEmit`                                    |
-| Build shards             | the four shards, uploaded as an artifact                      |
+| Build shards             | the three renderer shards, uploaded as an artifact            |
 | Tests                    | vitest, with the build outputs from the previous job          |
 | Demo build + determinism | builds the demo twice and diffs the checksums, then smokes it |
 | Embed manifest           | the manifest against the profile README                       |

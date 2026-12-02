@@ -3,9 +3,20 @@
 	"installCommand": "bunx --package \"bun@$(cat .bun-version)\" bun install --frozen-lockfile",
 	"buildCommand": "bunx --package \"bun@$(cat .bun-version)\" bun run build:vercel",
 	"functions": {
-		"api/**/*.ts": {
+		"api/leetcode.ts": {
 			"installCommand": "",
-			"includeFiles": "{api/_build/trophy/**,streak/dist/**,leetcode/packages/core/dist/**}"
+			"includeFiles": "leetcode/packages/core/dist/**"
+		},
+		"api/streak.ts": {
+			"installCommand": "",
+			"includeFiles": "streak/dist/**"
+		},
+		"api/trophy.ts": {
+			"installCommand": "",
+			"includeFiles": "api/_build/trophy/**"
+		},
+		"api/**/*.ts": {
+			"installCommand": ""
 		}
 	},
 	"rewrites": [

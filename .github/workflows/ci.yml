@@ -128,7 +128,6 @@ jobs:
             streak/dist
             api/_build/trophy
             leetcode/packages/core/dist
-            stats/api
 
   test:
     name: Tests
