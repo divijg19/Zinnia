@@ -5,6 +5,7 @@ import {
 	newDiag,
 	sendDebugJson,
 } from "./debug.js";
+import { rejectLockedEmbed } from "./embed-lock.js";
 import {
 	type ErrorCode,
 	emptyRenderer,
@@ -88,6 +89,7 @@ export function createCardHandler(
 		let diag = newDiag(cfg.service);
 		try {
 			const url = safeUrl(req, cfg.fallbackPath);
+			if (rejectLockedEmbed(req, res, url, cfg.fallbackPath)) return;
 			debug = getDebugFlag(url);
 			const t0 = Date.now();
 			diag = newDiag(cfg.service);
