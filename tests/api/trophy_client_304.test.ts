@@ -1,37 +1,30 @@
 import type { VercelRequest, VercelResponse } from "@vercel/node";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { mockCardModuleFactory, restoreMocks } from "../_mockHelpers";
-import {
-	makeFetchResolved,
-	makeReq,
-	makeRes,
-	setGlobalFetchMock,
-} from "../_testShim";
+import { computeEtag } from "../../lib/cache.js";
+import { headerValue, makeReq, makeRes } from "../_testShim";
 
 describe("Trophy handler always-200 + ETag on If-None-Match", () => {
 	afterEach(() => {
-		restoreMocks();
+		vi.unstubAllEnvs();
 	});
 
 	it("sends full SVG body with ETag set when client If-None-Match matches", async () => {
 		const cachedBody = "<svg>CACHED</svg>";
-		const etag = cachedBody.slice(0, 16);
+		const etag = `"${computeEtag(cachedBody)}"`;
 		vi.resetModules();
-		vi.doMock(
-			"../../lib/canonical/http_cache.js",
-			mockCardModuleFactory({ readMeta: { body: cachedBody, etag } }),
+		vi.stubEnv("RENDER_CACHE", "1");
+		const url = "/api/trophy?username=testuser&theme=flat";
+		const { renderCacheKey, setCachedRender } = await import(
+			"../../lib/render-cache.js"
 		);
-		// upstream returns 304 Not Modified
-		setGlobalFetchMock(
-			makeFetchResolved({
-				status: 304,
-				headers: { get: () => null },
-				text: async () => "",
-			}),
+		await setCachedRender(
+			"trophy",
+			renderCacheKey(new URL(url, "http://localhost")),
+			cachedBody,
+			60,
 		);
-
 		const trophy = (await import("../../api/trophy.js")).default;
-		const req = makeReq("/api/trophy?username=testuser&theme=light", {
+		const req = makeReq(url, {
 			"if-none-match": etag,
 		});
 		const res = makeRes();
@@ -41,11 +34,9 @@ describe("Trophy handler always-200 + ETag on If-None-Match", () => {
 		);
 
 		// Never a bare 304-empty: the full SVG body is sent and an ETag is set.
-		const sentArg = (res.send as any).mock.calls[0]?.[0] ?? "";
-		expect(String(sentArg)).toContain("<svg");
-		expect(res.setHeader).toHaveBeenCalledWith(
-			"ETag",
-			expect.stringMatching(/^".+"$/),
-		);
+		expect(res.status).toHaveBeenCalledWith(200);
+		expect(res.send).toHaveBeenCalledWith(cachedBody);
+		expect(headerValue(res, "ETag")).toBe(etag);
+		expect(headerValue(res, "X-Cache-Status")).toBe("hit");
 	});
 });

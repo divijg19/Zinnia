@@ -103,12 +103,9 @@ describe("?debug=1 parity across card routes", () => {
 
 	it("trophy reports a successful render with cache and timing detail", async () => {
 		vi.doMock("../../lib/loader/index.js", () => ({
-			resolveCompiledHandler: () => "/fake/trophy.js",
 			importByPath: async () => ({
-				renderTrophySVG: async () => "<svg>TROPHY-CARD</svg>",
+				renderLocalTrophy: async () => "<svg>TROPHY-CARD</svg>",
 			}),
-			pickHandlerFromModule: () => null,
-			invokePossibleRequestHandler: async () => null,
 		}));
 		const handler = await loadHandler("trophy");
 		const res = makeRes();

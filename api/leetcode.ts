@@ -38,6 +38,33 @@ import {
 	sendSuccessSvg,
 } from "./_utils.js";
 
+class LeetCodeBuildMissing extends Error {}
+
+const CORE_PATH = "leetcode/packages/core/dist/index.js";
+
+async function loadLeetCodeCore() {
+	const packaged = fileURLToPath(new URL(`../${CORE_PATH}`, import.meta.url));
+	const local = path.resolve(CORE_PATH);
+	let filename = packaged;
+	if (!fs.existsSync(packaged)) {
+		if (packaged === local || !fs.existsSync(local)) {
+			throw new LeetCodeBuildMissing(
+				"Missing compiled leetcode core (run build)",
+			);
+		}
+		filename = local;
+		if (
+			process.env.LOADER_DEBUG === "1" &&
+			process.env.LEETCODE_DEBUG === "1"
+		) {
+			console.debug("leetcode: using cwd fallback ->", filename);
+		}
+	}
+	return (await importByPath(
+		filename,
+	)) as typeof import("../leetcode/packages/core/src/index.js");
+}
+
 export default async function handler(req: VercelRequest, res: VercelResponse) {
 	let debug = false;
 	let username: string | undefined;
@@ -81,7 +108,6 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
 			width: number;
 			height: number;
 			css: string[];
-			extensions: unknown[];
 			font: string;
 			animation: boolean;
 			theme: string | { light: string; dark: string };
@@ -94,7 +120,6 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
 			width: parseInt(config.width || "500", 10) || 500,
 			height: parseInt(config.height || "200", 10) || 200,
 			css: [] as string[],
-			extensions: [] as unknown[],
 			font: (config.font?.trim() || "baloo_2") as string,
 			animation:
 				config.animation !== undefined
@@ -118,65 +143,6 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
 			// The LeetCode API needs no GitHub token.
 			patConfigured: true,
 		};
-
-		// Add extensions based on ext/extension parameter
-		// Construct the expected compiled path directly to avoid a
-		// multi-argument helper call that causes TS confusion in some setups.
-		const metaDir = path.dirname(fileURLToPath(import.meta.url));
-		let found = path.resolve(
-			metaDir,
-			"..",
-			"leetcode",
-			"packages",
-			"core",
-			"dist",
-			"index.js",
-		);
-		if (!fs.existsSync(found)) {
-			const alt = path.join(
-				process.cwd(),
-				"leetcode",
-				"packages",
-				"core",
-				"dist",
-				"index.js",
-			);
-			if (fs.existsSync(alt)) {
-				if (process.env.LOADER_DEBUG === "1")
-					if (process.env.LEETCODE_DEBUG === "1") {
-						console.debug("leetcode: using cwd fallback ->", alt);
-					}
-				found = alt;
-			}
-		}
-		if (!found || !fs.existsSync(found)) {
-			return sendErrorSvg(
-				req,
-				res,
-				"Missing compiled leetcode core (run build)",
-				"LEETCODE_BUILD_MISSING",
-			);
-		}
-		const coreMod = (await importByPath(found)) as any;
-		const {
-			FontExtension,
-			AnimationExtension,
-			ThemeExtension,
-			HeatmapExtension,
-			ActivityExtension,
-			ContestExtension,
-		} = coreMod;
-
-		sanitized.extensions = [FontExtension, AnimationExtension, ThemeExtension];
-
-		const extName = config.ext || config.extension;
-		if (extName === "activity") {
-			sanitized.extensions.push(ActivityExtension);
-		} else if (extName === "contest") {
-			sanitized.extensions.push(ContestExtension);
-		} else if (extName === "heatmap") {
-			sanitized.extensions.push(HeatmapExtension);
-		}
 
 		// Parse theme= param (supports "name" or "light,dark"); filter unsupported single names
 		if (config.theme?.trim()) {
@@ -217,7 +183,27 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
 			refresh: shouldRefreshRender(url, cached),
 			deadlineMs: remainingRenderBudget(t0, Boolean(cached)),
 			produce: async () => {
-				const { Generator } = coreMod as { Generator: any };
+				const {
+					Generator,
+					FontExtension,
+					AnimationExtension,
+					ThemeExtension,
+					HeatmapExtension,
+					ActivityExtension,
+					ContestExtension,
+				} = await loadLeetCodeCore();
+				const extensions = [FontExtension, AnimationExtension, ThemeExtension];
+				switch (config.ext || config.extension) {
+					case "activity":
+						extensions.push(ActivityExtension);
+						break;
+					case "contest":
+						extensions.push(ContestExtension);
+						break;
+					case "heatmap":
+						extensions.push(HeatmapExtension);
+						break;
+				}
 				// Both arguments used to be placeholders: `null` disabled the
 				// Generator's own KV data cache, so every embed view re-queried
 				// LeetCode's GraphQL endpoint, and `{}` sent that request with no
@@ -230,7 +216,13 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
 					pickForwardedHeaders(req.headers),
 				);
 				generator.verbose = false;
-				const svgOut = await generator.generate(sanitized);
+				const svgOut = await generator.generate({
+					...sanitized,
+					// The core's type only declares "us", but the route has
+					// historically passed other site values through unchanged.
+					site: sanitized.site as "us",
+					extensions,
+				});
 				if (!svgOut) emptyRenderer("leetcode");
 				return { svg: svgOut, headers: {} };
 			},
@@ -256,9 +248,15 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
 		// without a body as an error, so never send a bare 304.
 		return sendSuccessSvg(res, outcome.svg, serveSeconds);
 	} catch (err) {
+		if (err instanceof LeetCodeBuildMissing && !debug) {
+			return sendErrorSvg(req, res, err.message, "LEETCODE_BUILD_MISSING");
+		}
 		return handleRouteError(req, res, err, {
 			service: "leetcode",
-			code: "LEETCODE_INTERNAL",
+			code:
+				err instanceof LeetCodeBuildMissing
+					? "LEETCODE_BUILD_MISSING"
+					: "LEETCODE_INTERNAL",
 			debug,
 			diag,
 			username,
