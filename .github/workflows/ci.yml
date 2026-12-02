@@ -132,7 +132,7 @@ jobs:
           name: build-output
           path: |
             streak/dist
-            api/_build
+            api/_build/trophy
             leetcode/packages/core/dist
             stats/api
 
@@ -168,7 +168,7 @@ jobs:
           name: build-output
 
       # NOTE: vitest is invoked directly, not via `bun run test`, because the
-      # `pretest` hook would rebuild all 5 bun build shards a second time. The
+      # `pretest` hook would rebuild the shards a second time. The
       # build job already produced them (see the artifact above).
       - name: Tests
         env:

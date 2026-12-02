@@ -28,8 +28,6 @@ build trophy/src/renderer.ts api/_build/trophy &
 pids+=($!)
 build streak/src/index.ts streak/dist &
 pids+=($!)
-build streak/src/index.ts api/_build/streak &
-pids+=($!)
 build stats/src/index.ts stats/api &
 pids+=($!)
 
