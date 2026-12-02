@@ -7,9 +7,7 @@ TypeScript monorepo, one deploy surface, no account of its own.
 Fork it, deploy your own instance to Vercel, and embed the cards:
 
 ```html
-<a href="https://YOUR-DEPLOYMENT.vercel.app/embed-locked">
-  <img src="https://YOUR-DEPLOYMENT.vercel.app/api/stats?username=YOUR_NAME&amp;theme=watchdog" alt="GitHub Stats" />
-</a>
+<img src="https://YOUR-DEPLOYMENT.vercel.app/api/stats?username=YOUR_NAME&amp;theme=watchdog" alt="GitHub Stats" />
 ```
 
 Every card answers **200 with a renderable SVG**, carries an `ETag`, and
@@ -31,7 +29,7 @@ for setup and optional deployment locking.
 
 ```sh
 bun install --frozen-lockfile   # dependencies
-bun run build                   # the four build shards
+bun run build                   # renderer shards
 bun run demo:build              # prerender the demo assets and bundle the demo page
 bun run lint                    # biome + tsc
 bun run test                    # rebuild, then run vitest

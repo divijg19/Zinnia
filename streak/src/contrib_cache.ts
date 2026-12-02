@@ -8,7 +8,8 @@ type Snapshot = {
 	meta: { lastFullResyncTs: number };
 };
 
-const snapshotKey = (username: string) => `streak:contribs:v1:${username}`;
+const snapshotKey = (username: string) =>
+	`${kvNamespace()}:streak:contribs:v1:${username.toLowerCase()}`;
 
 function hasCompleteDays(days: ContributionDay[]): boolean {
 	if (!Array.isArray(days)) return false;
@@ -63,3 +64,5 @@ export async function writeContribCache(
 			console.warn("streak: snapshot write failed", error);
 	}
 }
+
+import { kvNamespace } from "../../lib/kv/namespace.js";

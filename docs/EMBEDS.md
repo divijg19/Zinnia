@@ -89,6 +89,16 @@ Warm and smoke default to the manifest origin. A manual dispatch or reusable
 workflow caller can supply `base` to probe a preview; parity still checks the
 production URLs in the configured profile README.
 
+To verify the deployed app is publishing to Redis, set the GitHub Actions
+secrets `EMBEDS_REDIS_REST_URL` and `EMBEDS_REDIS_READ_ONLY_TOKEN` on the
+repository. If production overrides `PAT_STORE_NAMESPACE`, set the Actions
+variable `EMBEDS_REDIS_NAMESPACE` to the same value. After warm and smoke,
+the default-branch run reads each configured card's snapshot directly from
+production Redis and verifies its freshness and SVG. This step skips when
+neither secret is present or when a custom `base` is supplied. A passing
+Redis check confirms a shared snapshot exists, even if the HTTP request was
+served by the CDN or process memory.
+
 The pull request pipeline runs the manifest check and the contract suite
 (`tests/api/embed_manifest.test.ts`), which needs neither a deployment nor a
 token.

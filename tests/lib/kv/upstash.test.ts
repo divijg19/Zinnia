@@ -48,6 +48,15 @@ describe("lib/kv/upstash", () => {
 		);
 	});
 
+	it("treats a JSON command error as a failure even on HTTP 200", async () => {
+		setGlobalFetchMock(
+			vi.fn().mockResolvedValue(Response.json({ error: "READONLY" })),
+		);
+		await expect(
+			upstashCall("https://upstash.test", "t", "SET", "k", "v"),
+		).rejects.toThrow("upstash command rejected");
+	});
+
 	it("throws on non-ok responses with status and truncated body", async () => {
 		setGlobalFetchMock(
 			vi.fn().mockResolvedValue({

@@ -3,6 +3,7 @@ import { cardIdentityParams } from "./card-identity.js";
 import { emptyRenderer } from "./errors.js";
 import { resolveTimeoutMs } from "./fetch-timeout.js";
 import { resolveKvCredentials } from "./kv/credentials.js";
+import { kvNamespace } from "./kv/namespace.js";
 import { upstashCallWithin } from "./kv/upstash.js";
 
 /**
@@ -113,11 +114,7 @@ export class RenderDeadlineError extends Error {
 	}
 }
 
-function namespace(): string {
-	return (process.env.PAT_STORE_NAMESPACE || "zinnia").toLowerCase();
-}
-
-function kvKeyFor(service: string, cacheKey: string): string {
+export function renderSnapshotKey(service: string, cacheKey: string): string {
 	const digest = crypto
 		.createHash("sha1")
 		.update(cacheKey, "utf8")
@@ -125,7 +122,7 @@ function kvKeyFor(service: string, cacheKey: string): string {
 		.slice(0, 24);
 	// Earlier stats and language entries could contain data from a caller's PAT.
 	const scope = service === "stats" || service === "top-langs" ? "public:" : "";
-	return `${namespace()}:rc:${service.toLowerCase()}:${scope}${digest}`;
+	return `${kvNamespace()}:rc:${service.toLowerCase()}:${scope}${digest}`;
 }
 
 /**
@@ -204,7 +201,14 @@ export function clearRenderMemory(): void {
 
 type KvPayload = { v: 1; ts: number; fresh: number; svg: string };
 
-function toCachedRender(payload: KvPayload): CachedRender | null {
+export function decodeRenderSnapshot(raw: unknown): CachedRender | null {
+	if (typeof raw !== "string" || !raw) return null;
+	let payload: KvPayload;
+	try {
+		payload = JSON.parse(raw) as KvPayload;
+	} catch {
+		return null;
+	}
 	if (
 		payload?.v !== 1 ||
 		typeof payload.svg !== "string" ||
@@ -234,10 +238,9 @@ async function readKv(
 			creds.token,
 			RENDER_KV_TIMEOUT_MS,
 			"GET",
-			kvKeyFor(service, cacheKey),
+			renderSnapshotKey(service, cacheKey),
 		);
-		if (typeof raw !== "string" || !raw) return null;
-		return toCachedRender(JSON.parse(raw) as KvPayload);
+		return decodeRenderSnapshot(raw);
 	} catch {
 		return null;
 	}
@@ -264,7 +267,7 @@ async function writeKv(
 			creds.token,
 			RENDER_KV_TIMEOUT_MS,
 			"SET",
-			kvKeyFor(service, cacheKey),
+			renderSnapshotKey(service, cacheKey),
 			JSON.stringify(payload),
 			"EX",
 			String(ttl),

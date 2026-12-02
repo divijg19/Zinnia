@@ -40,7 +40,7 @@ it answers regardless of what any intermediary does with the headers.
 ## The render cache
 
 `lib/render-cache.ts` stores rendered SVGs in process memory and, when
-configured, Upstash KV (`UPSTASH_REST_URL` + `UPSTASH_REST_TOKEN`). It
+configured, [Upstash Redis](CONFIGURATION.md#kv). It
 exists so a revalidation is answered from the previous render instead of
 re-running the GitHub fetch, and so a fetch that fails still returns a card.
 

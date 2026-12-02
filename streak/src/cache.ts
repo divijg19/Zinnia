@@ -1,96 +1,74 @@
-// Simple cache adapter: in-memory Map + optional Upstash REST KV (GET/SET/EXPIRE)
-
-type Cache = {
-	get: (key: string) => Promise<string | null>;
-	set: (key: string, value: string, ttlSeconds?: number) => Promise<void>;
-};
-
-const IN_MEMORY: Cache = (() => {
-	const map = new Map<string, { v: string; expiresAt: number | null }>();
-	return {
-		get: async (key: string) => {
-			const item = map.get(key);
-			if (!item) return null;
-			if (item.expiresAt && Date.now() > item.expiresAt) {
-				map.delete(key);
-				return null;
-			}
-			return item.v;
-		},
-		set: async (key: string, value: string, ttlSeconds?: number) => {
-			const expires =
-				ttlSeconds && ttlSeconds > 0 ? Date.now() + ttlSeconds * 1000 : null;
-			map.set(key, { v: value, expiresAt: expires });
-		},
-	};
-})();
-
-// The KV primitives and the endpoint resolution are shared with every other
-// KV consumer (lib/kv), so the render cache and the contribution cache cannot
-// end up pointed at different buckets by a name only one of them knows.
 import { resolveKvCredentials } from "../../lib/kv/credentials.js";
-import { upstashCall } from "../../lib/kv/upstash.js";
+import { upstashCallWithin } from "../../lib/kv/upstash.js";
 
-async function createUpstashCache(): Promise<Cache | null> {
-	const creds = resolveKvCredentials();
-	if (!creds) return null;
-	const { url, token } = creds;
-	return {
-		get: async (key: string) => {
-			try {
-				const r = await upstashCall(url, token, "GET", key);
-				if (r === null || r === undefined) return null;
-				return String(r);
-			} catch (e) {
-				try {
-					if (process.env.UPSTASH_DEBUG === "1")
-						console.warn("streak: upstash GET failed", String(e));
-				} catch {}
-				return null;
-			}
-		},
-		set: async (key: string, value: string, ttlSeconds = 300) => {
-			try {
-				// Atomic SET ... EX: one round trip, and no window in which the
-				// key exists without a TTL (as a separate EXPIRE would have).
-				await upstashCall(
-					url,
-					token,
-					"SET",
-					key,
-					value,
-					"EX",
-					String(Math.max(1, Math.floor(ttlSeconds))),
-				);
-			} catch (e) {
-				try {
-					if (process.env.UPSTASH_DEBUG === "1")
-						console.warn("streak: upstash SET failed", String(e));
-				} catch {}
-				// do not rethrow — fall back to in-memory caching
-			}
-		},
-	};
+const SNAPSHOT_KV_TIMEOUT_MS = 400;
+const MAX_LOCAL_SNAPSHOTS = 64;
+const local = new Map<string, { value: string; expiresAt: number }>();
+
+function readLocal(key: string): string | null {
+	const entry = local.get(key);
+	if (!entry) return null;
+	local.delete(key);
+	if (Date.now() >= entry.expiresAt) return null;
+	local.set(key, entry);
+	return entry.value;
 }
 
-let CACHE: Cache | null = null;
+function writeLocal(key: string, value: string, ttlSeconds: number): void {
+	local.delete(key);
+	if (local.size >= MAX_LOCAL_SNAPSHOTS) {
+		const oldest = local.keys().next().value;
+		if (oldest !== undefined) local.delete(oldest);
+	}
+	local.set(key, { value, expiresAt: Date.now() + ttlSeconds * 1000 });
+}
 
-export async function getCache(): Promise<Cache> {
-	if (CACHE) return CACHE;
-	const isTest =
-		typeof process !== "undefined" &&
-		(process.env.VITEST === "1" ||
-			process.env.NODE_ENV === "test" ||
-			typeof (globalThis as any).vi !== "undefined");
-	if (isTest) {
-		CACHE = IN_MEMORY;
-		return CACHE;
-	}
-	const us = await createUpstashCache();
-	if (us) {
-		CACHE = us;
-		return CACHE;
-	}
-	CACHE = IN_MEMORY;
-	return CACHE;
+const cache = {
+	async get(key: string): Promise<string | null> {
+		const cached = readLocal(key);
+		if (cached !== null) return cached;
+		const creds = resolveKvCredentials();
+		if (!creds) return null;
+		try {
+			const raw = await upstashCallWithin(
+				creds.url,
+				creds.token,
+				SNAPSHOT_KV_TIMEOUT_MS,
+				"GET",
+				key,
+			);
+			// A local write may have completed while the remote read was pending.
+			return readLocal(key) ?? (typeof raw === "string" ? raw : null);
+		} catch {
+			if (process.env.UPSTASH_DEBUG === "1")
+				console.warn("streak: snapshot Redis read failed");
+			return readLocal(key);
+		}
+	},
+	async set(key: string, value: string, ttlSeconds = 300): Promise<void> {
+		const ttl = Math.max(1, Math.floor(ttlSeconds));
+		writeLocal(key, value, ttl);
+		const creds = resolveKvCredentials();
+		if (!creds) return;
+		try {
+			await upstashCallWithin(
+				creds.url,
+				creds.token,
+				SNAPSHOT_KV_TIMEOUT_MS,
+				"SET",
+				key,
+				value,
+				"EX",
+				String(ttl),
+			);
+		} catch {
+			if (process.env.UPSTASH_DEBUG === "1")
+				console.warn("streak: snapshot Redis write failed");
+		}
+	},
+};
+
+// Keep the asynchronous export for existing consumers of the Streak bundle.
+export async function getCache() {
+	return cache;
 }

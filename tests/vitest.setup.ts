@@ -11,6 +11,21 @@ process.env.VITEST = "1";
 // own at startup; Node only when it is told to, which is what this stops.)
 process.loadEnvFile = () => {};
 
+// Bun can also pass .env.local values to Vitest before this setup runs.
+// Redis tests supply their own endpoint fixtures after setup.
+const kvPrefix = process.env.UPSTASH_PREFIX?.trim().toUpperCase();
+for (const key of Object.keys(process.env)) {
+	const name = key.toUpperCase();
+	if (
+		/^(?:KV_|UPSTASH_|ZINNIA_(?:KV_|REST_)|REDIS_(?:URL|PROVIDER)$)/.test(
+			name,
+		) ||
+		(kvPrefix && name.startsWith(`${kvPrefix}_`))
+	) {
+		delete process.env[key];
+	}
+}
+
 // The render cache (lib/render-cache.ts) keeps renders in process memory and KV,
 // which would make a route test serve an earlier case's SVG instead of exercising
 // the fetch it means to assert on. Off by default across the suite; the tests

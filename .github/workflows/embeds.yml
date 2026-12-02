@@ -75,3 +75,13 @@ jobs:
           args=()
           if [[ -n "$BASE" ]]; then args+=(--base "$BASE"); fi
           bun scripts/smoke-embeds.ts --cold "${args[@]}"
+
+      # Inspect the production cache only from the default branch and when
+      # the warm/smoke target is the manifest deployment.
+      - name: Verify shared Redis renders
+        if: ${{ !cancelled() && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && !inputs.base }}
+        env:
+          EMBEDS_REDIS_REST_URL: ${{ secrets.EMBEDS_REDIS_REST_URL }}
+          EMBEDS_REDIS_READ_ONLY_TOKEN: ${{ secrets.EMBEDS_REDIS_READ_ONLY_TOKEN }}
+          PAT_STORE_NAMESPACE: ${{ vars.EMBEDS_REDIS_NAMESPACE }}
+        run: bun scripts/check-redis-renders.ts
