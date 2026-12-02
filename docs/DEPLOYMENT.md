@@ -56,6 +56,8 @@ Vercel's install and build commands read that file; local developers can use
 `bun upgrade` to follow the same release channel. `bun.lock` pins dependencies.
 Vercel uses `bunx` to select the build toolchain. Its `bunVersion` setting
 selects a function runtime, so it is not used for this Node deployment.
+The Node function builder reuses the root frozen install: the empty
+per-function `installCommand` skips its separate, platform-default install.
 
 Vitest runs on Node. Running it under Bun (`bun --bun`) is not an option: it
 fails a float-equality assertion that Node computes exactly.

@@ -57,6 +57,95 @@ describe("api/streak render deadline", () => {
 		process.env.RENDER_CEILING_MS = "50";
 	});
 
+	it("shares an in-flight cold SVG render across equivalent URLs", async () => {
+		vi.stubEnv("RENDER_CEILING_MS", "1000");
+		try {
+			const started = Promise.withResolvers<void>();
+			const rendered = Promise.withResolvers<{
+				body: string;
+				contentType: string;
+			}>();
+			const renderForUser = vi.fn(() => {
+				started.resolve();
+				return rendered.promise;
+			});
+			loaderMocks.resolveCompiledHandler.mockReturnValue(
+				"/fake/streak/dist/index.js",
+			);
+			loaderMocks.importByPath.mockResolvedValue({ renderForUser });
+			const first = callRoute("coalesced");
+			await started.promise;
+			const { default: handler } = await import("../../api/streak.js");
+			const second = makeRes();
+			const joined = handler(
+				makeReq(
+					"/api/streak?username=coalesced&_cb=probe",
+				) as unknown as VercelRequest,
+				second as unknown as VercelResponse,
+			);
+			await new Promise<void>((resolve) => setImmediate(resolve));
+			rendered.resolve({ body: STALE_SVG, contentType: "image/svg+xml" });
+			expect((await first).res.send).toHaveBeenCalledWith(STALE_SVG);
+			await joined;
+			expect(second.send).toHaveBeenCalledWith(STALE_SVG);
+			expect(headerValue(second, "X-Cache-Status")).toBe("miss");
+			expect(renderForUser).toHaveBeenCalledOnce();
+		} finally {
+			vi.unstubAllEnvs();
+		}
+	});
+
+	it.each([200, 500])(
+		"queues one full refresh behind an ordinary render (full status %s)",
+		async (status) => {
+			vi.stubEnv("RENDER_CEILING_MS", "1000");
+			try {
+				const ordinaryStarted = Promise.withResolvers<void>();
+				const ordinary = Promise.withResolvers<{
+					body: string;
+					contentType: string;
+				}>();
+				const full = {
+					body: "<svg>full refresh</svg>",
+					contentType: "image/svg+xml",
+					status,
+				};
+				const expected = status === 200 ? full.body : STALE_SVG;
+				const renderForUser = vi.fn((_user, params) => {
+					if (params.force_refresh === "1") return Promise.resolve(full);
+					ordinaryStarted.resolve();
+					return ordinary.promise;
+				});
+				loaderMocks.resolveCompiledHandler.mockReturnValue(
+					"/fake/streak/dist/index.js",
+				);
+				loaderMocks.importByPath.mockResolvedValue({ renderForUser });
+				const first = callRoute("force-overlap");
+				await ordinaryStarted.promise;
+				const forced = [
+					callRoute("force-overlap", "&force_refresh=1"),
+					callRoute("force-overlap", "&force_refresh=true"),
+				];
+				await new Promise<void>((resolve) => setImmediate(resolve));
+				expect(renderForUser).toHaveBeenCalledOnce();
+				ordinary.resolve({ body: STALE_SVG, contentType: "image/svg+xml" });
+				expect((await first).res.send).toHaveBeenCalledWith(STALE_SVG);
+				for (const { res } of await Promise.all(forced)) {
+					expect(res.send).toHaveBeenCalledWith(expected);
+					expect(headerValue(res, "X-Cache-Status")).toBe(
+						status === 200 ? "miss" : "stale",
+					);
+				}
+				expect(renderForUser).toHaveBeenCalledTimes(2);
+				expect(
+					(await callRoute("force-overlap")).res.send,
+				).toHaveBeenCalledWith(expected);
+			} finally {
+				vi.unstubAllEnvs();
+			}
+		},
+	);
+
 	it("serves the previous render when the renderer overruns its budget", async () => {
 		const user = "deadline-stale-user";
 		loaderMocks.resolveCompiledHandler.mockReturnValue(
