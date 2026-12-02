@@ -121,8 +121,25 @@ describe("renderer import permutations", () => {
 		const handler = await loadHandlerWithMocks("../../streak/dist/index", {
 			nothing: true,
 		});
-		const out = await renderThrough(handler);
-		expect(out).toContain("Streak for test");
+		const { getCachedRender, renderCacheKey } = await import(
+			"../../lib/render-cache.js"
+		);
+		vi.stubEnv("RENDER_CACHE", "1");
+		try {
+			const path = "/api/streak?user=test";
+			const res = makeRes();
+			await handler(makeReq(path), res);
+			expect(res._body()).toContain("Streak for test");
+			expect(headerValue(res, "X-Cache-Status")).toBe("transient");
+			expect(
+				await getCachedRender(
+					"streak",
+					renderCacheKey(new URL(path, "http://localhost")),
+				),
+			).toBeNull();
+		} finally {
+			vi.unstubAllEnvs();
+		}
 	});
 
 	it("serves a short-lived fallback when a renderer returns a parser error", async () => {
@@ -146,4 +163,28 @@ describe("renderer import permutations", () => {
 		expect(svg).toContain('viewBox="0 0 600 60"');
 		expect(svg).toContain("<title>Streak for test</title>");
 	});
+
+	it.each([
+		{
+			contentType: "image/png",
+			type: "png",
+			body: Uint8Array.of(0x89, 0x50, 0x4e, 0x47),
+		},
+		{ contentType: "application/json", type: "json", body: '{"total":3}' },
+	])(
+		"preserves $type responses from a compiled handler",
+		async ({ contentType, type, body }) => {
+			const handler = await loadHandlerWithMocks("../../streak/dist/index", {
+				default: async () =>
+					new Response(body, { headers: { "Content-Type": contentType } }),
+			});
+			const res = makeRes();
+			await handler(makeReq(`/api/streak?user=test&type=${type}`), res);
+			expect(res._status()).toBe(200);
+			expect(headerValue(res, "Content-Type")).toBe(contentType);
+			expect(res.send).toHaveBeenCalledWith(
+				typeof body === "string" ? body : Buffer.from(body),
+			);
+		},
+	);
 });
