@@ -1,49 +1,15 @@
 import { CustomError } from "./error.js";
 import { logger } from "./utils.js";
 
-// Script variables.
-
-// Collect available PAT key/token pairs so selection can never fall back
-// to an unauthenticated request due to sparse key numbering (e.g. only
-// PAT_1 and PAT_3 defined). Keys use the same `PAT_\d+` shape as
-// `lib/tokens.ts` discovery; whitespace-only values are ignored.
-// Resolve deployment PATs per invocation rather than at module load.
 interface PatEntry {
 	key?: string;
 	token: string;
-}
-
-function getPatEntries(): PatEntry[] {
-	return Object.keys(process.env)
-		.filter((key) => /^PAT_\d+$/.exec(key))
-		.map((key) => ({ key, token: (process.env[key] ?? "").trim() }))
-		.filter((entry) => entry.token.length > 0)
-		.sort((a, b) => {
-			const na = Number(a.key.split("_")[1] || 0);
-			const nb = Number(b.key.split("_")[1] || 0);
-			return na - nb;
-		});
 }
 
 // Historical fixed budget, kept for the test environment (and exported
 // for the tests that assert exact attempt counts). Production always
 // derives the budget from live env via `resolveEntries` below.
 export const RETRIES = 7;
-
-function resolveEntries(): PatEntry[] {
-	const real = getPatEntries();
-	if (real.length > 0) return real;
-	if (process.env.NODE_ENV === "test") {
-		// Deterministic phantom slots so rotation/count behavior stays
-		// testable without ambient credentials. Tokens are empty by
-		// construction and never leave the test process.
-		return Array.from(
-			{ length: RETRIES },
-			(_, i) => ({ key: `PAT_${i + 1}`, token: "" }) as PatEntry,
-		);
-	}
-	return [];
-}
 
 /**
  * Bounded exponential backoff with jitter between rotations, in ms.
@@ -146,21 +112,45 @@ export const retryer = async <V>(
 		};
 	};
 }> => {
-	const slots = requestToken ? [{ token: requestToken }] : resolveEntries();
+	const tokens = requestToken
+		? undefined
+		: await import("../../../lib/tokens.js");
+	const configuredKeys = tokens?.discoverPatKeys() ?? [];
+	const slots: PatEntry[] = requestToken
+		? [{ token: requestToken }]
+		: configuredKeys.map((key) => ({
+				key,
+				token: process.env[key]?.trim() ?? "",
+			}));
+	// Keep deterministic empty slots for the existing retry-count tests.
+	if (!requestToken && slots.length === 0 && process.env.NODE_ENV === "test") {
+		for (let i = 1; i <= RETRIES; i++)
+			slots.push({ key: `PAT_${i}`, token: "" });
+	}
 	if (slots.length === 0) {
 		throw new CustomError("No GitHub API tokens found", CustomError.NO_TOKENS);
 	}
+	const sharedExhausted = await tokens?.getSharedExhaustedPatKeys(
+		configuredKeys.filter((key) => !tokens.isPatExhausted(key)),
+	);
 
 	const attempt = async (
 		n: number,
 	): Promise<Awaited<ReturnType<typeof fetcher>>> => {
-		if (n >= slots.length) {
+		const entry = slots[n];
+		if (!entry) {
 			throw new CustomError(
 				"Downtime due to GitHub API rate limiting",
 				CustomError.MAX_RETRY,
 			);
 		}
-		const entry = slots[n] as PatEntry;
+		if (
+			entry.token &&
+			entry.key &&
+			(tokens?.isPatExhausted(entry.key) || sharedExhausted?.has(entry.key))
+		) {
+			return attempt(n + 1);
+		}
 
 		try {
 			const response = await fetcher(

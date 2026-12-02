@@ -37,13 +37,15 @@ when unset. If no deployment PAT is configured, stats and top-languages
 accept a token from the `Authorization` or `x-github-token` request header.
 That token is used only for the request, and its response is not cached.
 
-Exhausted tokens are skipped. A rate-limited key is set aside for 60s and an
+Exhausted tokens are skipped. Stats and top-languages check shared exhaustion
+for up to 200ms per retry sequence and use local state if the store stalls or
+fails. A rate-limited key is set aside for 60s and an
 auth failure for 300s; both windows are hardcoded in
 `stats/src/common/retryer.ts` rather than configurable. Stats, top-langs and
 streak mark exhaustion; the trophy and leetcode routes do not, so a key that
 rate-limits those two is retried on the next request. Exhaustion state is
 persisted to KV when a store is configured. A fetch timeout returns the error
-card immediately; tokens are never retried within the same request.
+card immediately; a rate limit or auth failure may rotate to the next token.
 
 ## Debug switches
 
