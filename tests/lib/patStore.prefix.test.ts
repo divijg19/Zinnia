@@ -31,7 +31,7 @@ describe("patStore prefix detection (ZINNIA)", () => {
 
 		const mod = await import("../../lib/patStore.js");
 		const store = await mod.getPatStore();
-		const v = await store.incrCounter("pat_rr_counter");
+		const v = await store.incrCounter();
 
 		expect(v).toBe(1);
 		expect(calls.length).toBeGreaterThan(0);

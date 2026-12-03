@@ -1,11 +1,15 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { clearGlobalFetchMock, setGlobalFetchMock } from "../_testShim";
 
 describe("patStore Upstash adapter", () => {
 	beforeEach(() => {
 		vi.resetModules();
 		clearGlobalFetchMock();
+		vi.stubEnv("PAT_STORE_NAMESPACE", "zinnia");
+		vi.stubEnv("VERCEL_ENV", "production");
 	});
+
+	afterEach(() => vi.unstubAllEnvs());
 
 	it("uses Upstash REST for INCR and GET/SET/DEL", async () => {
 		const calls: Array<{ body: any }> = [];
@@ -41,10 +45,11 @@ describe("patStore Upstash adapter", () => {
 		const mod = await import("../../lib/patStore.js");
 		const store = await mod.getPatStore();
 
-		const v1 = await store.incrCounter("pat_rr_counter");
-		const v2 = await store.incrCounter("pat_rr_counter");
+		const v1 = await store.incrCounter();
+		const v2 = await store.incrCounter();
 		expect(v1).toBe(1);
 		expect(v2).toBe(2);
+		expect(calls[0]?.body).toEqual(["INCR", "zinnia:rr:pat"]);
 
 		// mark exhausted and check isExhausted
 		await store.setExhausted("PAT_2", 1);
@@ -56,5 +61,13 @@ describe("patStore Upstash adapter", () => {
 		const ex2 = await store.isExhausted("PAT_2");
 		// our mock GET returns non-null when counter>0; after clear may still return non-null
 		expect(typeof ex2).toBe("boolean");
+
+		vi.stubEnv("VERCEL_ENV", "preview");
+		await store.incrCounter();
+		await store.isExhausted("PAT_2");
+		expect(calls.slice(-2).map(({ body }) => body)).toEqual([
+			["INCR", "zinnia:preview:rr:pat"],
+			["GET", "zinnia:preview:ex:PAT_2"],
+		]);
 	});
 });

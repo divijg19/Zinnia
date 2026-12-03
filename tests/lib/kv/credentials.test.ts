@@ -1,8 +1,10 @@
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { resolveKvCredentials } from "../../../lib/kv/credentials";
+import { kvNamespace } from "../../../lib/kv/namespace";
+import { renderSnapshotKey } from "../../../lib/render-cache";
 
 /**
  * One resolution for every KV consumer.
@@ -27,7 +29,6 @@ const KV_URL_NAMES = [
 
 const TOKEN_NAMES = [
 	"UPSTASH_KV_REST_API_TOKEN",
-	"UPSTASH_KV_REST_API_READ_ONLY_TOKEN",
 	"UPSTASH_REST_TOKEN",
 	"UPSTASH_TOKEN",
 	"ZINNIA_REST_TOKEN",
@@ -73,7 +74,9 @@ describe("lib/kv/credentials", () => {
 				}
 			}
 			process.env[name] = "https://kv.test";
-			process.env.UPSTASH_TOKEN = "tok";
+			process.env[
+				name.startsWith("ZINNIA") ? "ZINNIA_REST_TOKEN" : "UPSTASH_TOKEN"
+			] = "tok";
 			expect(resolveKvCredentials()?.url, name).toBe("https://kv.test");
 		}
 	});
@@ -89,10 +92,43 @@ describe("lib/kv/credentials", () => {
 					delete process.env[key];
 				}
 			}
-			process.env.UPSTASH_REST_URL = "https://kv.test";
+			process.env[
+				name.startsWith("ZINNIA") ? "ZINNIA_REST_URL" : "UPSTASH_REST_URL"
+			] = "https://kv.test";
 			process.env[name] = "tok";
 			expect(resolveKvCredentials()?.token, name).toBe("tok");
 		}
+	});
+
+	it("uses the complete Marketplace pair ahead of stale aliases", () => {
+		process.env.KV_REST_API_URL = "https://eden.test";
+		process.env.KV_REST_API_TOKEN = "write-token";
+		process.env.KV_REST_API_READ_ONLY_TOKEN = "readonly-token";
+		process.env.UPSTASH_REST_URL = "https://legacy.test";
+		process.env.UPSTASH_REST_TOKEN = "legacy-token";
+		expect(resolveKvCredentials()).toEqual({
+			url: "https://eden.test",
+			token: "write-token",
+		});
+	});
+
+	it("ignores read-only tokens and never combines credentials from different families", () => {
+		process.env.KV_REST_API_URL = "https://eden.test";
+		process.env.KV_REST_API_READ_ONLY_TOKEN = "readonly-token";
+		process.env.UPSTASH_REST_TOKEN = "unrelated-token";
+		expect(resolveKvCredentials()).toBeNull();
+	});
+
+	it("accepts an explicit custom Marketplace prefix and ignores a TCP URL", () => {
+		process.env.UPSTASH_PREFIX = "EDEN";
+		process.env.EDEN_KV_REST_API_URL = "https://eden.test";
+		process.env.EDEN_KV_REST_API_TOKEN = "write-token";
+		expect(resolveKvCredentials()).toEqual({
+			url: "https://eden.test",
+			token: "write-token",
+		});
+		process.env.EDEN_KV_REST_API_URL = "rediss://eden.test";
+		expect(resolveKvCredentials()).toBeNull();
 	});
 
 	it("is the only place that names the KV environment variables", () => {
@@ -114,5 +150,22 @@ describe("lib/kv/credentials", () => {
 			}
 		}
 		expect(offenders).toEqual([]);
+	});
+
+	it("keeps existing production render keys and separates preview keys", () => {
+		vi.stubEnv("PAT_STORE_NAMESPACE", "Custom");
+		vi.stubEnv("VERCEL_ENV", "production");
+		try {
+			const path = "/api/stats?username=fixture";
+			const production = renderSnapshotKey("stats", path);
+			expect(kvNamespace()).toBe("custom");
+			expect(production).toMatch(/^custom:rc:stats:public:/);
+			vi.stubEnv("VERCEL_ENV", "preview");
+			expect(renderSnapshotKey("stats", path)).toBe(
+				production.replace("custom:", "custom:preview:"),
+			);
+		} finally {
+			vi.unstubAllEnvs();
+		}
 	});
 });

@@ -1,263 +1,165 @@
-// Ensure dotenv is loaded early in dev so PAT_* env vars are available
 import "./env.js";
+import { getPatStore } from "./patStore.js";
 
-const STATIC_PAT_KEYS = ["PAT_1", "PAT_2", "PAT_3", "PAT_4", "PAT_5"] as const;
-
-// In-memory map of PAT slot -> expiry timestamp (ms).
+const PAT_LOOKUP_BUDGET_MS = 200;
+const SERVICE_PAT_MAP: Record<string, string> = {
+	stats: "PAT_1",
+	"top-langs": "PAT_1",
+	leetcode: "PAT_2",
+	trophy: "PAT_3",
+	streak: "PAT_4",
+};
 const exhaustedUntil = new Map<string, number>();
-
-// module-scoped round-robin counter used by `choosePatKey`
-// Seed with a random offset per process so serverless instances don't
-// all start at 0 and bias the first key. A larger seed space reduces
-// collision probability across many instances.
 let rrCounter = Math.floor(Math.random() * 1024);
+
+type PatBinding = { key: string; token: string };
+
+function configuredToken(key: string): string | undefined {
+	return process.env[key]?.trim() || undefined;
+}
+
+export function discoverPatKeys(): string[] {
+	return Object.keys(process.env)
+		.filter((key) => /^PAT_\d+$/.test(key) && configuredToken(key))
+		.sort((a, b) => Number(a.slice(4)) - Number(b.slice(4)));
+}
+
+export function hasAnyPatEnv(): boolean {
+	return Object.keys(process.env).some(
+		(key) => /^PAT_\d+$/.test(key) && configuredToken(key),
+	);
+}
 
 export function isPatExhausted(key: string): boolean {
 	const until = exhaustedUntil.get(key);
 	if (!until) return false;
-	if (Date.now() > until) {
-		exhaustedUntil.delete(key);
-		return false;
-	}
-	return true;
+	if (Date.now() <= until) return true;
+	exhaustedUntil.delete(key);
+	return false;
 }
 
-// Lazy import of KV-backed store helper. Kept local so tests/dev don't
-// need @vercel/kv unless enabled via env var.
-import { getPatStore } from "./patStore.js";
-
-const PAT_LOOKUP_BUDGET_MS = 200;
-
-/** Check shared exhaustion in parallel, retaining answers received before the deadline. */
-export async function getSharedExhaustedPatKeys(
+function selectPat(
 	keys: string[],
-): Promise<ReadonlySet<string>> {
-	if (keys.length === 0) return new Set();
-	const exhausted = new Set<string>();
+	service?: string,
+	exhausted?: ReadonlySet<string>,
+	counter?: number,
+): PatBinding | undefined {
+	const preferred = service
+		? SERVICE_PAT_MAP[service.toLowerCase()]
+		: undefined;
+	const bind = (key: string) => {
+		if (isPatExhausted(key) || exhausted?.has(key)) return undefined;
+		const token = configuredToken(key);
+		if (!token) return undefined;
+		if (process.env.TOKENS_DEBUG === "1")
+			console.info(`[tokens] selected ${key}`);
+		return { key, token };
+	};
+	if (preferred && keys.includes(preferred)) {
+		const binding = bind(preferred);
+		if (binding) return binding;
+	}
+	if (keys.length === 0) return undefined;
+	const start = (counter ?? rrCounter) % keys.length;
+	if (counter === undefined) rrCounter = (start + 1) % keys.length;
+	for (const key of [...keys.slice(start), ...keys.slice(0, start)]) {
+		const binding = bind(key);
+		if (binding) return binding;
+	}
+	return undefined;
+}
+
+export function choosePatKey(service?: string): string | undefined {
+	return selectPat(
+		discoverPatKeys().filter((key) => !isPatExhausted(key)),
+		service,
+	)?.key;
+}
+
+export function getGithubPAT(): string | undefined {
+	return getGithubPATForService();
+}
+
+export function getGithubPATForService(service?: string): string | undefined {
+	const key = choosePatKey(service);
+	return key ? configuredToken(key) : undefined;
+}
+
+async function withinPatBudget(work: () => Promise<unknown>): Promise<void> {
 	let timer: ReturnType<typeof setTimeout> | undefined;
 	try {
 		await Promise.race([
 			new Promise<void>((resolve) => {
 				timer = setTimeout(resolve, PAT_LOOKUP_BUDGET_MS);
 			}),
-			getPatStore().then(async (store) => {
-				await Promise.allSettled(
-					keys.map(async (key) => {
-						if (await store.isExhausted(key)) exhausted.add(key);
-					}),
-				);
-			}),
+			work(),
 		]);
 	} catch {
 		// The caller still has process-local exhaustion state.
 	} finally {
 		clearTimeout(timer);
 	}
-	return new Set(exhausted);
 }
 
-/**
- * Discover configured PAT keys from the environment.
- * Returns keys like `PAT_1`, `PAT_2` sorted by their numeric suffix.
- */
-export function discoverPatKeys(): string[] {
-	const envKeys = Object.keys(process.env).filter((k) => /^PAT_\d+$/.test(k));
-	const keys = Array.from(new Set([...STATIC_PAT_KEYS, ...envKeys])).filter(
-		(k) => {
-			const v = process.env[k];
-			return typeof v === "string" && v.trim().length > 0;
-		},
-	);
-	keys.sort((a, b) => {
-		const na = Number(a.split("_")[1] || 0);
-		const nb = Number(b.split("_")[1] || 0);
-		return na - nb;
-	});
-	return keys;
-}
-
-/**
- * Choose a PAT key (like `PAT_2`) from available, non-exhausted keys.
- * Selection is randomized to distribute load across tokens in serverless environments.
- */
-export function choosePatKey(service?: string): string | undefined {
-	const keys = discoverPatKeys().filter((k) => !isPatExhausted(k));
-	if (keys.length === 0) return undefined;
-
-	// If a service preference exists, use it when available and not exhausted
-	if (service) {
-		const s = service.toLowerCase();
-		const pref = SERVICE_PAT_MAP[s];
-		if (pref && keys.includes(pref)) {
-			console.debug(
-				`tokens: choosePatKey selected preferred key ${pref} for service ${service}`,
-			);
-			return pref;
-		}
+async function readSharedPatState(keys: string[], rotate: boolean) {
+	const exhausted = new Set<string>();
+	let counter: number | undefined;
+	if (keys.length > 0) {
+		await withinPatBudget(async () => {
+			const store = await getPatStore();
+			const checks = keys.map(async (key) => {
+				if (await store.isExhausted(key)) exhausted.add(key);
+			});
+			if (rotate) {
+				checks.push(
+					store.incrCounter().then((value) => {
+						if (Number.isSafeInteger(value) && value >= 0) counter = value;
+					}),
+				);
+			}
+			await Promise.allSettled(checks);
+		});
 	}
-
-	// deterministic, per-process round-robin for even distribution
-	const rr = rrCounter as number;
-	const key = keys[rr % keys.length];
-	rrCounter = (rr + 1) % keys.length;
-
-	try {
-		if (process.env.NODE_ENV !== "test" && process.env.TOKENS_DEBUG === "1") {
-			console.info(`[tokens] choosePatKey -> ${key}`);
-		}
-	} catch (_e) {
-		// ignore logging failures
-	}
-
-	console.debug(
-		`tokens: choosePatKey selected ${key} for service ${service ?? "<none>"}`,
-	);
-	return key;
+	return { exhausted: new Set(exhausted), counter };
 }
 
-export function getGithubPAT(): string | undefined {
-	const key = choosePatKey();
-	if (!key) return undefined;
-	// process.env[] may be undefined; assert here that key is present (we returned above)
-	const t = process.env[key as string];
-	return t && t.trim().length > 0 ? t.trim() : undefined;
+/** Check shared exhaustion in parallel, retaining answers received before the deadline. */
+export async function getSharedExhaustedPatKeys(
+	keys: string[],
+): Promise<ReadonlySet<string>> {
+	return (await readSharedPatState(keys, false)).exhausted;
 }
 
-/**
- * Async selector that uses a global counter in Vercel KV (when enabled)
- * to pick a token in a globally coordinated round-robin. Falls back to
- * the synchronous `getGithubPAT()` when KV is not enabled or fails.
- */
+export async function getGithubPATWithKeyAsync(
+	service?: string,
+): Promise<PatBinding | undefined> {
+	const keys = discoverPatKeys().filter((key) => !isPatExhausted(key));
+	const { exhausted, counter } = await readSharedPatState(keys, true);
+	return selectPat(keys, service, exhausted, counter);
+}
+
 export async function getGithubPATAsync(): Promise<string | undefined> {
-	try {
-		const store = await getPatStore();
-		const keys = discoverPatKeys();
-		if (keys.length === 0) return undefined;
-
-		// If the store is the in-memory fallback, prefer the fast synchronous path
-		if (!store) return getGithubPAT();
-
-		const n = await store.incrCounter("pat_rr_counter");
-		const start = Number(n) % keys.length;
-		for (let i = 0; i < keys.length; i++) {
-			const idx = (start + i) % keys.length;
-			const k = keys[idx];
-			if (!k) continue;
-			if (isPatExhausted(k)) continue;
-			const remoteEx = await store.isExhausted(k);
-			if (remoteEx) continue;
-			const token = process.env[k as string];
-			if (token && token.trim().length > 0) {
-				// Diagnostic: log chosen key name when using KV-based rotation
-				try {
-					if (
-						process.env.NODE_ENV !== "test" &&
-						process.env.TOKENS_DEBUG === "1"
-					) {
-						console.info(`[tokens] getGithubPATAsync -> ${k}`);
-					}
-				} catch (_e) {
-					// ignore
-				}
-				return token.trim();
-			}
-		}
-		return undefined;
-	} catch (_err) {
-		return getGithubPAT();
-	}
+	return (await getGithubPATWithKeyAsync())?.token;
 }
 
-/**
- * Variant that returns both the env key name (e.g., PAT_3) and the token value.
- * Enables correct exhaustion marking by key when an API call fails.
- */
-export async function getGithubPATWithKeyAsync(): Promise<
-	{ key: string; token: string } | undefined
-> {
-	try {
-		const store = await getPatStore();
-		const keys = discoverPatKeys();
-		if (keys.length === 0) return undefined;
-
-		if (!store || store === undefined) {
-			const key = choosePatKey();
-			if (!key) return undefined;
-			const token = process.env[key];
-			if (token && token.trim().length > 0) return { key, token: token.trim() };
-			return undefined;
-		}
-
-		const n = await store.incrCounter("pat_rr_counter");
-		const start = Number(n) % keys.length;
-		for (let i = 0; i < keys.length; i++) {
-			const idx = (start + i) % keys.length;
-			const k = keys[idx];
-			if (!k) continue;
-			if (isPatExhausted(k)) continue;
-			const remoteEx = await store.isExhausted(k);
-			if (remoteEx) continue;
-			const token = process.env[k];
-			if (token && token.trim().length > 0) {
-				try {
-					if (
-						process.env.NODE_ENV !== "test" &&
-						process.env.TOKENS_DEBUG === "1"
-					) {
-						console.info(`[tokens] getGithubPATWithKeyAsync -> ${k}`);
-					}
-				} catch {}
-				return { key: k, token: token.trim() };
-			}
-		}
-		return undefined;
-	} catch {
-		const key = choosePatKey();
-		if (!key) return undefined;
-		const token = process.env[key];
-		if (token && token.trim().length > 0) return { key, token: token.trim() };
-		return undefined;
-	}
+export function getGithubPATWithKeyForServiceAsync(
+	service?: string,
+): Promise<PatBinding | undefined> {
+	return getGithubPATWithKeyAsync(service);
 }
 
-/**
- * Mark a PAT key as exhausted for the given TTL (seconds). Default TTL is 300s.
- * This is process-local and will auto-unmark after TTL when inspected.
- */
 export function markPatExhausted(key: string, ttlSeconds = 300) {
 	if (typeof key !== "string" || !key) return;
-	const until = Date.now() + Math.max(0, ttlSeconds) * 1000;
-	exhaustedUntil.set(key, until);
+	exhaustedUntil.set(key, Date.now() + Math.max(0, ttlSeconds) * 1000);
 }
 
-/**
- * Async variant persists exhausted state to KV when available.
- */
 export async function markPatExhaustedAsync(key: string, ttlSeconds = 300) {
 	if (typeof key !== "string" || !key) return;
-	const until = Date.now() + Math.max(0, ttlSeconds) * 1000;
-	exhaustedUntil.set(key, until);
-	try {
+	markPatExhausted(key, ttlSeconds);
+	await withinPatBudget(async () => {
 		const store = await getPatStore();
-		if (store && typeof store.setExhausted === "function") {
-			await store.setExhausted(key, ttlSeconds);
-		}
-	} catch (_e) {
-		// ignore KV failures
-	}
-}
-
-/** True when any usable `PAT_n` value is configured. */
-export function hasAnyPatEnv(): boolean {
-	try {
-		return Object.keys(process.env).some((k) => {
-			if (!/^PAT_\d+$/.test(k)) return false;
-			const v = process.env[k];
-			return typeof v === "string" && v.trim().length > 0;
-		});
-	} catch {
-		return false;
-	}
+		await store.setExhausted(key, ttlSeconds);
+	});
 }
 
 /** Read a caller-supplied token without changing the deployment's PAT pool. */
@@ -273,83 +175,4 @@ export function getRequestPat(
 			.replace(/^(?:token|bearer)(?:\s+|$)/i, "")
 			.trim() || undefined
 	);
-}
-
-/**
- * Hard-coded mapping of service names to preferred PAT keys (PAT_n).
- * Only `PAT_n` env vars are used per deployment policy.
- */
-const SERVICE_PAT_MAP: Record<string, string> = {
-	stats: "PAT_1",
-	"top-langs": "PAT_1",
-	leetcode: "PAT_2",
-	trophy: "PAT_3",
-	streak: "PAT_4",
-};
-
-/**
- * Synchronous lookup for a service-bound PAT. Lookup order:
- *  1. Use the service's preferred PAT_n per SERVICE_PAT_MAP (if present and not exhausted)
- *  2. Fallback to the existing global selector `getGithubPAT()` which uses PAT_1..PAT_5
- */
-export function getGithubPATForService(service?: string): string | undefined {
-	if (!service) return getGithubPAT();
-	const s = service.toLowerCase();
-	const preferred = SERVICE_PAT_MAP[s];
-	if (preferred) {
-		// prefer the explicitly assigned PAT if present and not exhausted
-		if (!isPatExhausted(preferred)) {
-			const token = process.env[preferred];
-			if (token && token.trim().length > 0) return token.trim();
-		}
-	}
-	// fallback to existing selection logic
-	return getGithubPAT();
-}
-
-/**
- * Async variant that returns both the env key name (e.g., PAT_3) and the token value.
- * Lookup order:
- *  1. Service's preferred PAT_n per SERVICE_PAT_MAP (if present, not exhausted locally and not remote-exhausted)
- *  2. Fallback to `getGithubPATWithKeyAsync()` global rotation/selection
- */
-export async function getGithubPATWithKeyForServiceAsync(
-	service?: string,
-): Promise<{ key: string; token: string } | undefined> {
-	try {
-		if (!service) return await getGithubPATWithKeyAsync();
-		const s = service.toLowerCase();
-		const preferred = SERVICE_PAT_MAP[s];
-		if (preferred) {
-			if (!isPatExhausted(preferred)) {
-				try {
-					const store = await getPatStore();
-					if (store && typeof store.isExhausted === "function") {
-						const remoteEx = await store.isExhausted(preferred);
-						if (remoteEx) {
-							// remote says exhausted -> fall through to global selector
-						} else {
-							const token = process.env[preferred];
-							if (token && token.trim().length > 0)
-								return { key: preferred, token: token.trim() };
-						}
-					} else {
-						// no KV store, use local check and env
-						const token = process.env[preferred];
-						if (token && token.trim().length > 0)
-							return { key: preferred, token: token.trim() };
-					}
-				} catch (_e) {
-					// on any errors checking store, try local env token
-					const token = process.env[preferred];
-					if (token && token.trim().length > 0)
-						return { key: preferred, token: token.trim() };
-				}
-			}
-		}
-		// fallback to global async selector
-		return await getGithubPATWithKeyAsync();
-	} catch {
-		return await getGithubPATWithKeyAsync();
-	}
 }

@@ -1,6 +1,6 @@
 # The response contract
 
-Every card route answers the same way. The contract is implemented in
+Normal SVG embeds share a response contract. It is implemented in
 `lib/canonical/http_cache.ts` and covered by
 `tests/api/etag_contract.test.ts` and `tests/api/card_css_invariants.test.ts`.
 
@@ -11,9 +11,19 @@ Every card route answers the same way. The contract is implemented in
 - When an upstream call fails, the response is still a 200 carrying the last
   good render - or an error card when nothing is cached.
 
+## Other responses
+
+- `?debug=1` requests JSON diagnostics on card routes when the lock allows the
+  URL.
+- Streak supports `?type=png` and `?type=json`. PNG conversion can fall back to
+  SVG if the converter is unavailable.
+- With `EMBED_LOCK=1`, denied browser navigations receive `303` to
+  `/embed-locked`. Denied image requests receive a marked `200` SVG. Neither
+  denial response is cacheable.
+
 ## Headers
 
-Every response sets:
+Normal SVG embed responses set:
 
 | Header                   | Value                          |
 | ------------------------ | ------------------------------ |
@@ -30,7 +40,7 @@ Every response sets:
 | `hit`       | served from the render cache                                                  |
 | `miss`      | rendered now                                                                  |
 | `stale`     | served from the render cache because the refresh failed or overran its budget |
-| `fallback`  | a compatibility branch, not an embeddable card                                |
+| `fallback`  | a previous SVG from the filesystem fallback cache                             |
 | `static`    | a fixed card                                                                  |
 | `transient` | an error card                                                                 |
 
