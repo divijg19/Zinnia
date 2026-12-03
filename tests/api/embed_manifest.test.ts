@@ -2,6 +2,7 @@ import type { VercelRequest, VercelResponse } from "@vercel/node";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
 	checkCardResponse,
+	inspectSvg,
 	loadManifest,
 } from "../../scripts/lib/embed-contract.js";
 import { headerValue, makeReq, makeRes } from "../_testShim";
@@ -221,4 +222,56 @@ describe("the embedded cards answer the embed contract", () => {
 			vi.unstubAllEnvs();
 		}
 	});
+
+	it.each(["offline", "read-only", "slow"])(
+		"all five cards still render with %s Redis",
+		async (mode) => {
+			vi.stubEnv("RENDER_CACHE", "1");
+			vi.stubEnv("KV_REST_API_URL", "https://kv.test");
+			vi.stubEnv("KV_REST_API_TOKEN", "fixture");
+			const redis = vi.fn(async (_url: string, init: RequestInit) => {
+				if (mode === "offline") throw new Error("Redis offline");
+				if (mode === "slow") {
+					await new Promise<void>((_, reject) => {
+						init.signal?.addEventListener(
+							"abort",
+							() => reject(init.signal?.reason),
+							{ once: true },
+						);
+					});
+				}
+				const [command] = JSON.parse(String(init.body));
+				return command === "GET"
+					? Response.json({ result: null })
+					: Response.json({ error: "READONLY" });
+			});
+			vi.stubGlobal("fetch", redis);
+			try {
+				const manifest = await loadManifest("config/embeds.json");
+				for (const embed of manifest.embeds) {
+					const driver = DRIVERS[routeOf(embed.path)];
+					if (!driver) throw new Error(`No route fixture for ${embed.name}`);
+					const handler = await driver();
+					let previous: string | undefined;
+					for (const expected of ["miss", "hit"]) {
+						const res = makeRes();
+						await handler(
+							makeReq(embed.path) as unknown as VercelRequest,
+							res as unknown as VercelResponse,
+						);
+						expect(res._status()).toBe(200);
+						const svg = res._body();
+						expect(inspectSvg(svg)).toEqual([]);
+						if (previous !== undefined) expect(svg).toBe(previous);
+						previous = svg;
+						expect(headerValue(res, "X-Cache-Status")).toBe(expected);
+					}
+				}
+				expect(redis).toHaveBeenCalled();
+			} finally {
+				vi.unstubAllGlobals();
+				vi.unstubAllEnvs();
+			}
+		},
+	);
 });

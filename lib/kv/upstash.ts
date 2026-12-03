@@ -56,8 +56,9 @@ export async function upstashCallWithin(
 		const msg = `upstash request failed: ${res.status}${text ? `:${text}` : ""}`;
 		throw new Error(msg);
 	}
-	const j = await res.json();
-	return j?.result ?? null;
+	const reply = await res.json();
+	if (reply?.error) throw new Error("upstash command rejected");
+	return reply?.result ?? null;
 }
 
 /** Find the first present env var from a candidate list (case-insensitive). */

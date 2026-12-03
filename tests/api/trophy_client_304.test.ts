@@ -6,12 +6,18 @@ import { headerValue, makeReq, makeRes } from "../_testShim";
 describe("Trophy handler always-200 + ETag on If-None-Match", () => {
 	afterEach(() => {
 		vi.unstubAllEnvs();
+		vi.doUnmock("../../lib/tokens.js");
 	});
 
 	it("sends full SVG body with ETag set when client If-None-Match matches", async () => {
 		const cachedBody = "<svg>CACHED</svg>";
 		const etag = `"${computeEtag(cachedBody)}"`;
 		vi.resetModules();
+		const selectPat = vi.fn();
+		vi.doMock("../../lib/tokens.js", async (importOriginal) => ({
+			...(await importOriginal<typeof import("../../lib/tokens.js")>()),
+			getGithubPATWithKeyForServiceAsync: selectPat,
+		}));
 		vi.stubEnv("RENDER_CACHE", "1");
 		const url = "/api/trophy?username=testuser&theme=flat";
 		const { renderCacheKey, setCachedRender } = await import(
@@ -38,5 +44,6 @@ describe("Trophy handler always-200 + ETag on If-None-Match", () => {
 		expect(res.send).toHaveBeenCalledWith(cachedBody);
 		expect(headerValue(res, "ETag")).toBe(etag);
 		expect(headerValue(res, "X-Cache-Status")).toBe("hit");
+		expect(selectPat).not.toHaveBeenCalled();
 	});
 });
