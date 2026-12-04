@@ -77,6 +77,14 @@ function configuredCards(): Set<string> | null {
 	return allowedCards;
 }
 
+export function isManifestCard(url: URL, route: string): boolean {
+	// Vercel's short URLs can reach the same function as its /api/ URL.
+	const card = new URL(url);
+	if (card.pathname === route.slice("/api".length)) card.pathname = route;
+	const key = card.pathname === route ? lockedCardIdentity(card, true) : null;
+	return Boolean(key && configuredCards()?.has(key));
+}
+
 const deniedSvg = statusCardSvg(
 	"Profile card blocked. See /embed-locked for self-hosting instructions.",
 	"ZINNIA_ERR:EMBED_LOCKED",
@@ -97,12 +105,7 @@ export function rejectLockedEmbed(
 	const setting = process.env.EMBED_LOCK;
 	if (!setting) return false;
 	const allowed = setting === "1" ? configuredCards() : null;
-	// Vercel's short URLs can reach the same function as its /api/ URL.
-	// Only normalize the exact short path, and bind the result to this handler.
-	const card = new URL(url);
-	if (card.pathname === route.slice("/api".length)) card.pathname = route;
-	const key = card.pathname === route ? lockedCardIdentity(card, true) : null;
-	if (allowed && key && allowed.has(key)) return false;
+	if (allowed && isManifestCard(url, route)) return false;
 
 	res.setHeader("Cache-Control", "no-store");
 	if (req.headers["sec-fetch-mode"] === "navigate") {

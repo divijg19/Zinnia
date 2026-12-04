@@ -75,6 +75,7 @@ scripts/*
 !scripts/build-demo.ts
 !scripts/check-profile-embeds.ts
 !scripts/check-redis-renders.ts
+!scripts/maintain-embeds.ts
 !scripts/lib/
 cache/
 

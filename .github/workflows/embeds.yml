@@ -1,87 +1,52 @@
 name: Embeds
 
-# Keeps the cards embedded in the GitHub profile README fresh and healthy.
-#
-# Why this is scheduled: the render cache serves a card for a day and can
-# serve the previous render for another day. Nothing else refreshed it, so
-# the first visitor after that window paid the cold path - measured at 7.7s
-# for the stats card, against a ten second limit in GitHub's image proxy.
-# Refreshing every few hours keeps a card inside its freshness window, so a
-# visitor never pays the cold path at all.
-#
-# The three steps are the whole contract:
-# 1. the manifest still describes what the profile README embeds
-# 2. every embedded card is already fresh or renders within the warmer budget
-# 3. every embedded card is served within the reader-facing smoke budget
 on:
   schedule:
-    # Every six hours, off the hour so it does not pile onto the busiest slot.
     - cron: "17 */6 * * *"
   workflow_dispatch:
     inputs:
       base:
-        description: "Override the manifest origin for warm and smoke checks"
+        description: "Probe another origin without production maintenance credentials"
         type: string
         required: false
   workflow_call:
     inputs:
       base:
-        description: "Override the manifest origin for warm and smoke checks"
         type: string
+        required: false
+    secrets:
+      EMBEDS_REFRESH_TOKEN:
+        required: false
+      EMBEDS_REDIS_REST_URL:
+        required: false
+      EMBEDS_REDIS_READ_ONLY_TOKEN:
         required: false
 
 permissions:
   contents: read
 
 concurrency:
-  group: embeds
-  cancel-in-progress: true
+  group: embeds-${{ inputs.base || 'manifest-origin' }}
+  cancel-in-progress: false
 
 jobs:
   embeds:
     name: Warm and verify the profile embeds
     runs-on: ubuntu-latest
-    timeout-minutes: 10
-
+    timeout-minutes: 5
     steps:
-      - name: Checkout
-        uses: actions/checkout@v7
-
-      - name: Setup Bun
-        uses: oven-sh/setup-bun@v2
+      - uses: actions/checkout@v7
+      - uses: oven-sh/setup-bun@v2
         with:
           bun-version-file: .bun-version
-
-      # The scripts only use bun built-ins and fetch, so there is nothing to
-      # install: no `bun install` step, no lockfile, no cache.
-      - name: Check the manifest against the profile README
+      - name: Check profile manifest parity
         run: bun scripts/check-profile-embeds.ts
-
-      - name: Warm the cards
-        env:
-          BASE: ${{ inputs.base }}
-        run: |
-          args=()
-          if [[ -n "$BASE" ]]; then args+=(--base "$BASE"); fi
-          bun scripts/warm-embeds.ts "${args[@]}"
-
-      # Run after a warm failure to see whether readers can still get a card.
-      # --cold bypasses the CDN; the origin may still serve a cached render.
-      - name: Smoke the cards
+      - name: Check serving health, refresh, and Redis publication
         if: ${{ !cancelled() }}
         env:
           BASE: ${{ inputs.base }}
-        run: |
-          args=()
-          if [[ -n "$BASE" ]]; then args+=(--base "$BASE"); fi
-          bun scripts/smoke-embeds.ts --cold "${args[@]}"
-
-      # Inspect the production cache only from the default branch and when
-      # the warm/smoke target is the manifest deployment.
-      - name: Verify shared Redis renders
-        if: ${{ !cancelled() && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && !inputs.base }}
-        env:
-          EMBEDS_REDIS_REST_URL: ${{ secrets.EMBEDS_REDIS_REST_URL }}
-          EMBEDS_REDIS_READ_ONLY_TOKEN: ${{ secrets.EMBEDS_REDIS_READ_ONLY_TOKEN }}
+          EMBEDS_REFRESH_TOKEN: ${{ !inputs.base && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && secrets.EMBEDS_REFRESH_TOKEN || '' }}
+          EMBEDS_REDIS_REST_URL: ${{ !inputs.base && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && secrets.EMBEDS_REDIS_REST_URL || '' }}
+          EMBEDS_REDIS_READ_ONLY_TOKEN: ${{ !inputs.base && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && secrets.EMBEDS_REDIS_READ_ONLY_TOKEN || '' }}
           PAT_STORE_NAMESPACE: ${{ vars.EMBEDS_REDIS_NAMESPACE }}
-        run: bun scripts/check-redis-renders.ts
+        run: bun scripts/maintain-embeds.ts

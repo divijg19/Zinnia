@@ -143,6 +143,112 @@ describe("the embedded cards answer the embed contract", () => {
 		}
 	});
 
+	it("authorizes the longer budget only for authenticated manifest diagnostics", async () => {
+		const { authorizeEmbedRefresh } = await import(
+			"../../lib/embed-refresh.js"
+		);
+		const manifest = await loadManifest("config/embeds.json");
+		vi.stubEnv("EMBEDS_REFRESH_TOKEN", "fixture-refresh-token");
+		try {
+			for (const embed of manifest.embeds) {
+				const card = new URL(
+					`${embed.path}&debug=1&_refresh=1`,
+					manifest.baseUrl,
+				);
+				const route = card.pathname;
+				const res = makeRes();
+				const authorize = (token: string) =>
+					authorizeEmbedRefresh(
+						makeReq(card.href, {
+							"x-zinnia-refresh-token": token,
+						}) as unknown as VercelRequest,
+						res as unknown as VercelResponse,
+						card,
+						route,
+					);
+				expect(authorize("incorrect")).toBe(false);
+				expect(authorize("fixture-refresh-token")).toBe(true);
+				card.searchParams.set("username", "not-in-the-manifest");
+				expect(authorize("fixture-refresh-token")).toBe(false);
+			}
+		} finally {
+			vi.unstubAllEnvs();
+		}
+	});
+
+	it.each([true, false])(
+		"serves readers on the short deadline during maintenance (refresh succeeds: %s)",
+		async (succeeds) => {
+			const { default: handler } = await import("../../api/trophy.js");
+			const { getCachedRender, renderCacheKey, setCachedRender } = await import(
+				"../../lib/render-cache.js"
+			);
+			const path = (await loadManifest("config/embeds.json")).embeds.find(
+				(embed) => embed.name === "trophy",
+			)?.path;
+			if (!path) throw new Error("missing Trophy card");
+			const key = renderCacheKey(new URL(path, "https://test.invalid"));
+			const newSvg = CARD_SVG.replace(
+				"<title>card</title>",
+				"<title>refreshed</title>",
+			);
+			const started = Promise.withResolvers<void>();
+			const render = Promise.withResolvers<string>();
+			const renderLocalTrophy = vi.fn(() => {
+				started.resolve();
+				return render.promise;
+			});
+			loaderMocks.importByPath.mockResolvedValue({ renderLocalTrophy });
+			vi.stubEnv("RENDER_CACHE", "1");
+			vi.stubEnv("EMBEDS_REFRESH_TOKEN", "fixture-refresh-token");
+			vi.stubEnv("RENDER_DEADLINE_MS", "50");
+			vi.stubEnv("RENDER_CEILING_MS", "500");
+			vi.useFakeTimers();
+			try {
+				await setCachedRender("trophy", key, CARD_SVG, 0);
+				const maintenance = makeRes();
+				const maintenanceDone = handler(
+					makeReq(`${path}&debug=1&_refresh=1`, {
+						"x-zinnia-refresh-token": "fixture-refresh-token",
+					}) as unknown as VercelRequest,
+					maintenance as unknown as VercelResponse,
+				);
+				await started.promise;
+				const reader = makeRes();
+				const readerDone = handler(
+					makeReq(path, {
+						"x-zinnia-refresh-token": "incorrect",
+					}) as unknown as VercelRequest,
+					reader as unknown as VercelResponse,
+				);
+				await vi.advanceTimersByTimeAsync(60);
+				await readerDone;
+				expect(reader._body()).toBe(CARD_SVG);
+				expect(headerValue(reader, "X-Cache-Status")).toBe("stale");
+				expect(headerValue(reader, "X-Zinnia-Refresh")).toBeUndefined();
+				expect(maintenance.send).not.toHaveBeenCalled();
+
+				if (succeeds) render.resolve(newSvg);
+				else render.reject(new Error("upstream failed"));
+				await maintenanceDone;
+				expect(headerValue(maintenance, "X-Zinnia-Refresh")).toBe(
+					"authenticated",
+				);
+				expect(headerValue(maintenance, "Cache-Control")).toBe("no-store");
+				expect(JSON.parse(maintenance._body()).cache.status).toBe(
+					succeeds ? "miss" : "stale",
+				);
+				expect((await getCachedRender("trophy", key))?.svg).toBe(
+					succeeds ? newSvg : CARD_SVG,
+				);
+				expect(renderLocalTrophy).toHaveBeenCalledOnce();
+			} finally {
+				vi.useRealTimers();
+				vi.unstubAllEnvs();
+			}
+		},
+	);
+
 	it.each(["", "1"])(
 		"answers every embedded card with EMBED_LOCK=%j",
 		async (lock) => {

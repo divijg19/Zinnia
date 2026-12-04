@@ -85,7 +85,9 @@ if (leetcodeUser) {
 async function diagnose(path: string) {
 	try {
 		const separator = path.includes("?") ? "&" : "?";
-		const res = await fetch(`${BASE}${path}${separator}debug=1`);
+		const res = await fetch(`${BASE}${path}${separator}debug=1`, {
+			signal: AbortSignal.timeout(BUDGET_MS),
+		});
 		const text = await res.text();
 		let payload: Record<string, unknown>;
 		try {
@@ -158,6 +160,7 @@ for (const embed of embeds) {
 		console.log(
 			`OK:   ${embed.name} (${result.ms}ms, ${result.bytes}b, X-Cache-Status=${result.cacheStatus})`,
 		);
+		reportFailedAttempts(result);
 	} else {
 		failures += 1;
 		console.log(`FAIL: ${embed.name} (${requestUrl})`);
