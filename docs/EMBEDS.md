@@ -95,9 +95,21 @@ budget even when a previous render exists. They operate on manifest cards
 only and return non-cacheable diagnostics. Without the secret, the workflow
 uses the ordinary public refresh hint and its existing deadline.
 
-A manual dispatch or reusable workflow caller can supply `base` to probe a
-preview without sending production credentials. Parity still checks the
-production URLs in the configured profile README.
+A manual dispatch or reusable workflow caller can supply `base` to check a
+preview without refreshing it or sending production credentials. Opt in to
+the public refresh hint for that origin with `warm_override: true`. Parity
+still checks the production URLs in the configured profile README.
+
+The same runner is available locally:
+
+```sh
+bun run embed:maintain                                      # manifest origin
+BASE=https://preview.example bun run embed:maintain          # check-only
+BASE=https://preview.example WARM_OVERRIDE=true bun run embed:maintain
+```
+
+The summary shows the observed cache status, refresh time including retries,
+and Redis snapshot ages before and after refresh.
 
 To verify the deployed app is publishing to Redis, set the GitHub Actions
 secrets `EMBEDS_REDIS_REST_URL` and `EMBEDS_REDIS_READ_ONLY_TOKEN` on the
