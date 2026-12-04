@@ -6,6 +6,7 @@ import {
 	sendDebugJson,
 } from "./debug.js";
 import { rejectLockedEmbed } from "./embed-lock.js";
+import { authorizeEmbedRefresh } from "./embed-refresh.js";
 import {
 	type ErrorCode,
 	emptyRenderer,
@@ -93,6 +94,12 @@ export function createCardHandler(
 			debug = getDebugFlag(url);
 			const t0 = Date.now();
 			diag = newDiag(cfg.service);
+			const maintenance = authorizeEmbedRefresh(
+				req,
+				res,
+				url,
+				cfg.fallbackPath,
+			);
 			username = getUsername(url, ["username", "user"]) ?? undefined;
 			if (!username) {
 				return validationFailure(req, res, {
@@ -105,7 +112,9 @@ export function createCardHandler(
 
 			// Deployment credentials retain precedence over request headers.
 			const deploymentPatConfigured = hasAnyPatEnv();
-			if (!deploymentPatConfigured) requestToken = getRequestPat(req.headers);
+			if (!deploymentPatConfigured && !maintenance) {
+				requestToken = getRequestPat(req.headers);
+			}
 			const patConfigured = deploymentPatConfigured || Boolean(requestToken);
 			diag.params = {
 				username,
@@ -174,10 +183,11 @@ export function createCardHandler(
 				cached,
 				bypassCache: Boolean(requestToken),
 				refresh: shouldRefreshRender(url, cached),
+				maintenance,
 				// The budget bounds the whole response, so the time already
 				// spent on validation and cache lookup counts
 				// against it.
-				deadlineMs: remainingRenderBudget(t0, Boolean(cached)),
+				deadlineMs: remainingRenderBudget(t0, !maintenance && Boolean(cached)),
 				produce: async () => {
 					const tFetch0 = Date.now();
 					const data = await cfg.fetchData(target, url, requestToken);

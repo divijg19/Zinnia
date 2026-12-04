@@ -9,6 +9,7 @@ import {
 	sendDebugJson,
 } from "../lib/debug.js";
 import { rejectLockedEmbed } from "../lib/embed-lock.js";
+import { authorizeEmbedRefresh } from "../lib/embed-refresh.js";
 import {
 	emptyRenderer,
 	handleRouteError,
@@ -72,6 +73,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
 	try {
 		const url = safeUrl(req, "/api/leetcode");
 		if (rejectLockedEmbed(req, res, url, "/api/leetcode")) return;
+		const maintenance = authorizeEmbedRefresh(req, res, url, "/api/leetcode");
 		debug = getDebugFlag(url);
 		const t0 = Date.now();
 		// path param support: /api/leetcode/<username>
@@ -181,7 +183,8 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
 			freshSeconds,
 			cached,
 			refresh: shouldRefreshRender(url, cached),
-			deadlineMs: remainingRenderBudget(t0, Boolean(cached)),
+			maintenance,
+			deadlineMs: remainingRenderBudget(t0, !maintenance && Boolean(cached)),
 			produce: async () => {
 				const {
 					Generator,
