@@ -81,23 +81,32 @@ The repository comes from `profile`; `ref` is optional and defaults to
 
 ## The schedule
 
-`.github/workflows/embeds.yml` runs all three every six hours against the
-production origin: the manifest check, the warmer and the smoke check. Smoke
-still runs after a warm failure to show whether the cards can be served. A
-passing smoke check does not clear a warm failure.
-Warm and smoke default to the manifest origin. A manual dispatch or reusable
-workflow caller can supply `base` to probe a preview; parity still checks the
+`.github/workflows/embeds.yml` is scheduled every six hours against the manifest
+origin. GitHub can delay or drop scheduled runs. The workflow checks manifest
+parity, probes the exact reader-facing URLs before refreshing, then refreshes
+cards serially with one retry per failed card. The summary separates reader
+health, refresh outcome, and Redis publication. A stale SVG can pass reader
+health while still indicating degraded freshness. Use `embed:smoke --cold` for
+a separate CDN-bypass probe; it can still hit origin memory or Redis.
+
+Set `EMBEDS_REFRESH_TOKEN` to the same dedicated secret in Vercel Production
+and GitHub Actions, then redeploy. Authenticated refreshes use the cold-render
+budget even when a previous render exists. They operate on manifest cards
+only and return non-cacheable diagnostics. Without the secret, the workflow
+uses the ordinary public refresh hint and its existing deadline.
+
+A manual dispatch or reusable workflow caller can supply `base` to probe a
+preview without sending production credentials. Parity still checks the
 production URLs in the configured profile README.
 
 To verify the deployed app is publishing to Redis, set the GitHub Actions
 secrets `EMBEDS_REDIS_REST_URL` and `EMBEDS_REDIS_READ_ONLY_TOKEN` on the
 repository. If production overrides `PAT_STORE_NAMESPACE`, set the Actions
-variable `EMBEDS_REDIS_NAMESPACE` to the same value. After warm and smoke,
-the default-branch run reads each configured card's snapshot directly from
-production Redis and verifies its freshness and SVG. This step skips when
-neither secret is present or when a custom `base` is supplied. A passing
-Redis check confirms a shared snapshot exists, even if the HTTP request was
-served by the CDN or process memory.
+variable `EMBEDS_REDIS_NAMESPACE` to the same value. The trusted default-branch
+run reads snapshots before and after refresh and checks freshness and SVG
+validity. Due or newly rendered cards must have advanced timestamps; an
+unchanged snapshot is fine for a card that wasn’t due. The Redis check skips
+when neither secret is configured or when a custom `base` is supplied.
 
 The pull request pipeline runs the manifest check and the contract suite
 (`tests/api/embed_manifest.test.ts`), which needs neither a deployment nor a

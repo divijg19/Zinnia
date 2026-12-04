@@ -50,7 +50,7 @@ export const STALE_SERVE_SECONDS = 60;
 // Only an established card can be refreshed on demand, and only after five
 // hours since its last successful render. This keeps a public refresh hint
 // from repeatedly fetching upstream for a newly rendered card.
-const MIN_REFRESH_AGE_MS = 5 * 60 * 60 * 1000;
+export const MIN_REFRESH_AGE_MS = 5 * 60 * 60 * 1000;
 
 export function shouldRefreshRender(
 	url: URL,
@@ -327,6 +327,7 @@ type InFlightSlot = {
 	/** Set when this attempt can still write, but new requests may replace it. */
 	lateWriteTimer?: ReturnType<typeof setTimeout>;
 	persisting?: boolean;
+	maintenanceWaiters?: number;
 };
 
 const inFlight = new Map<string, InFlightSlot>();
@@ -536,6 +537,8 @@ export async function renderWithFallback(options: {
 	deadlineMs?: number;
 	/** Bypass a fresh hit without changing the cache identity or fallback. */
 	refresh?: boolean;
+	/** Public deadlines must not retire a render a trusted refresh is still awaiting. */
+	maintenance?: boolean;
 	/** Bypass a fresh hit and require a full refresh rather than joining an ordinary render. */
 	fullRefresh?: boolean;
 	/** Publish an optional secondary snapshot only if this producer still owns the slot. */
@@ -583,6 +586,9 @@ export async function renderWithFallback(options: {
 		slot ? slot.promise : produce(),
 		budgetMs,
 	);
+	if (slot && options.maintenance) {
+		slot.maintenanceWaiters = (slot.maintenanceWaiters ?? 0) + 1;
+	}
 
 	try {
 		const produced = await settled;
@@ -600,7 +606,11 @@ export async function renderWithFallback(options: {
 		// `settled` is a race participant, so its later settlement - including
 		// rejection - is already handled and cannot surface as an unhandled
 		// rejection here.
-		if (slot && err instanceof RenderDeadlineError) {
+		if (
+			slot &&
+			err instanceof RenderDeadlineError &&
+			(slot.maintenanceWaiters ?? 0) <= (options.maintenance ? 1 : 0)
+		) {
 			allowRenderRetry(coalesceKey, slot);
 		}
 		// An ordinary render can finish and publish while a full refresh waits
@@ -621,6 +631,9 @@ export async function renderWithFallback(options: {
 		}
 		throw err;
 	} finally {
+		if (slot && options.maintenance && slot.maintenanceWaiters) {
+			slot.maintenanceWaiters--;
+		}
 		dispose();
 	}
 }
