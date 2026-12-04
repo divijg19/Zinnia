@@ -5,6 +5,7 @@ import {
 } from "../lib/canonical/fallback-card.js";
 import { getDebugFlag, newDiag, sendDebugJson } from "../lib/debug.js";
 import { rejectLockedEmbed } from "../lib/embed-lock.js";
+import { authorizeEmbedRefresh } from "../lib/embed-refresh.js";
 import { handleRouteError, validationFailure } from "../lib/errors.js";
 import {
 	importByPath,
@@ -267,6 +268,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
 		const t0 = Date.now();
 		const url = safeUrl(req, "/api/streak");
 		if (rejectLockedEmbed(req, res, url, "/api/streak")) return;
+		const maintenance = authorizeEmbedRefresh(req, res, url, "/api/streak");
 		const debug = getDebugFlag(url);
 		const user = getUsername(url, ["username", "user"]);
 		if (!user) {
@@ -358,7 +360,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
 
 		const deadlineMs = remainingRenderBudget(
 			t0,
-			Boolean(cached || fallbackSvg),
+			!maintenance && Boolean(cached || fallbackSvg),
 		);
 		const storeFallback = (svg: string) =>
 			cacheLocal.set(localKey, svg, Math.max(freshSeconds, 259200));
@@ -374,6 +376,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
 					freshSeconds,
 					deadlineMs,
 					refresh,
+					maintenance,
 					fullRefresh: forceRefresh,
 					storeFallback,
 					produce: async () => {

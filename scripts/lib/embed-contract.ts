@@ -330,7 +330,9 @@ export async function fetchCard(
 
 		const started = Date.now();
 		try {
-			const response = await fetch(attemptUrl, { cache: "no-store" });
+			const response = await fetch(attemptUrl, {
+				signal: AbortSignal.timeout(budgetMs),
+			});
 			status = response.status;
 			const contentType = response.headers.get("content-type") ?? "";
 			const etag = response.headers.get("etag") ?? "";

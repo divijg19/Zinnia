@@ -7,6 +7,7 @@ import {
 	sendDebugJson,
 } from "../lib/debug.js";
 import { rejectLockedEmbed } from "../lib/embed-lock.js";
+import { authorizeEmbedRefresh } from "../lib/embed-refresh.js";
 import {
 	emptyRenderer,
 	handleRouteError,
@@ -80,6 +81,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
 	try {
 		const url = safeUrl(req, "/api/trophy");
 		if (rejectLockedEmbed(req, res, url, "/api/trophy")) return;
+		const maintenance = authorizeEmbedRefresh(req, res, url, "/api/trophy");
 		debug = getDebugFlag(url);
 		const startedAt = Date.now();
 		const user = getUsername(url, ["username", "user"]);
@@ -111,7 +113,11 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
 			freshSeconds,
 			cached,
 			refresh: shouldRefreshRender(url, cached),
-			deadlineMs: remainingRenderBudget(startedAt, Boolean(cached)),
+			maintenance,
+			deadlineMs: remainingRenderBudget(
+				startedAt,
+				!maintenance && Boolean(cached),
+			),
 			produce: async () => {
 				const render = await loadRenderer();
 				const pat = await getGithubPATWithKeyForServiceAsync("trophy");
