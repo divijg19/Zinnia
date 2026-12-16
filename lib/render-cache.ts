@@ -81,8 +81,7 @@ export type CachedRender = {
 };
 
 type RenderFreshness =
-	| { status: "hit"; freshUntilMs: number }
-	| { status: "miss" | "stale" };
+	{ status: "hit"; freshUntilMs: number } | { status: "miss" | "stale" };
 
 export type RenderOutcome = {
 	svg: string;
@@ -103,8 +102,7 @@ export type RenderOutcome = {
  * headers to re-apply when the body is actually served.
  */
 export type RenderedSvg =
-	| string
-	| { svg: string; headers?: Record<string, string> };
+	string | { svg: string; headers?: Record<string, string> };
 
 /** Raised when a producer outlives its deadline. */
 export class RenderDeadlineError extends Error {
