@@ -5,12 +5,7 @@ import { renderTopLanguages } from "../stats/src/cards/top-languages.js";
 import { fetchTopLanguages } from "../stats/src/fetchers/top-languages.js";
 
 type Layout =
-	| "compact"
-	| "normal"
-	| "donut"
-	| "donut-vertical"
-	| "pie"
-	| undefined;
+	"compact" | "normal" | "donut" | "donut-vertical" | "pie" | undefined;
 type StatsFormat = "percentages" | "bytes" | undefined;
 
 const cardHandler = createCardHandler({

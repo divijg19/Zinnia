@@ -22,11 +22,7 @@ export type { DemoTheme };
 
 /** The categories the gallery and the suggestions are grouped into. */
 export type ThemeSection =
-	| "Core"
-	| "Catppuccin"
-	| "Light"
-	| "Dark"
-	| "Gradients & Effects";
+	"Core" | "Catppuccin" | "Light" | "Dark" | "Gradients & Effects";
 
 /** The sections in the order they are shown. */
 export const SECTIONS: ThemeSection[] = [
