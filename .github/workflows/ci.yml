@@ -197,4 +197,4 @@ jobs:
           find demo/assets -type f | sort | xargs sha256sum > /tmp/demo-assets-b.txt
           sha256sum demo/app.js >> /tmp/demo-assets-b.txt
           diff /tmp/demo-assets-a.txt /tmp/demo-assets-b.txt
-          bun tests/demo-assets.smoke.ts
+          bunx vitest --run tests/demo-assets.smoke.test.ts

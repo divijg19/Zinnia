@@ -17,7 +17,7 @@
 		"type-check": "tsc --noEmit --incremental",
 		"test:stats": "vitest --run tests/stats",
 		"test:api": "vitest --run tests/api",
-		"test:demo": "bun run demo:build && bun tests/demo-assets.smoke.ts",
+		"test:demo": "bun run demo:build && bunx vitest --run tests/demo-assets.smoke.test.ts",
 		"test:leetcode": "vitest --run leetcode/test",
 		"test": "vitest --run",
 		"embed:smoke": "bun scripts/smoke-embeds.ts",
