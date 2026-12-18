@@ -29,11 +29,11 @@
 	"devDependencies": {
 		"@biomejs/biome": "^2.6.11",
 		"@types/node": "^26.6.12",
-		"@vercel/node": "^41.0.2",
+		"@vercel/node": "^42.0.0",
 		"@vitest/coverage-v8": "^5.1.2",
 		"jsdom": "^31.3.0",
-		"typescript": "^7.0.2",
-		"vercel": "^69.4.0",
+		"typescript": "^7.1.2",
+		"vercel": "^69.5.0",
 		"vitest": "^5.1.2"
 	},
 	"dependencies": {
