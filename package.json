@@ -27,13 +27,13 @@
 		"e2e:local": "bun run build && bun run demo:build && (bunx vercel dev --listen 3000 & sleep 3) && bash scripts/e2e_smoke.sh http://localhost:3000"
 	},
 	"devDependencies": {
-		"@biomejs/biome": "^2.6.11",
+		"@biomejs/biome": "^2.6.12",
 		"@types/node": "^26.6.12",
-		"@vercel/node": "^42.0.0",
+		"@vercel/node": "^44.0.0",
 		"@vitest/coverage-v8": "^5.1.2",
 		"jsdom": "^31.3.0",
 		"typescript": "^7.1.2",
-		"vercel": "^69.5.0",
+		"vercel": "^69.10.0",
 		"vitest": "^5.1.2"
 	},
 	"dependencies": {
