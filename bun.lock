@@ -15,7 +15,7 @@
         "@vitest/coverage-v8": "^5.1.2",
         "jsdom": "^31.3.0",
         "typescript": "^7.1.2",
-        "vercel": "^69.10.0",
+        "vercel": "^69.11.1",
         "vitest": "^5.1.2",
       },
     },
@@ -190,7 +190,7 @@
 
     "@isaacs/fs-minipass": ["@isaacs/fs-minipass@4.0.1", "", { "dependencies": { "minipass": "^7.0.4" } }, "sha512-wgm9Ehl2jpeqP3zw/7mo3kRHFp5MEDhqAdwy1fTGkHAwnkGOVsgpvQhL8B5n1qlb01jV3n/bI0ZfZp5lWA1k4w=="],
 
-    "@isaacs/nonrecursive-glob-match": ["@isaacs/nonrecursive-glob-match@1.1.13", "", {}, "sha512-ap2HdFYRGVOtvlEWco4U6rroKG8eFIjVCZPggbCBzctGQ/b/U6AFpfYiQazEkpo7aHxf6e7rJjjuRttbcgCylQ=="],
+    "@isaacs/nonrecursive-glob-match": ["@isaacs/nonrecursive-glob-match@1.1.14", "", {}, "sha512-eqjzNmPw1AyLqUOgS+CPLPCYk05vmZ1yXZeUg+Mv0Fg2YTCtPWVT87/Mf9Ybmhdvp4MSpUQofsme45w6pj+p9Q=="],
 
     "@jridgewell/resolve-uri": ["@jridgewell/resolve-uri@3.1.3", "", {}, "sha512-lhTtjtoEArWBjismtfS761S9Hlyn+nIZqOZVYoZ1Xn82PMNMVnk+jj/NhC4fAXGTs7ydONcJiR5vyQBTMDu27g=="],
 
@@ -418,13 +418,13 @@
 
     "@vercel/cervel": ["@vercel/cervel@0.1.114", "", { "dependencies": { "@vercel/backends": "39.0.0" }, "bin": { "cervel": "bin/cervel.mjs" } }, "sha512-lrO3uRPSta4VbTEeUk9YDxo1Z94jaa/gx+sOfuE/Pw9I/7/LZVG73O2wiYswFdl8R8+LC93nIrlFqYrf2I98Jg=="],
 
-    "@vercel/cli-auth": ["@vercel/cli-auth@0.4.10", "", { "dependencies": { "@napi-rs/keyring": "1.2.0", "@vercel/cli-config": "0.6.4", "async-listen": "3.0.0", "open": "8.4.0", "zod": "^4.6.6" }, "peerDependencies": { "koffi": "3.3.3" }, "optionalPeers": ["koffi"] }, "sha512-IIIMtlWqlJYEsoF3uKozQfm4M3/bQujU6cZulJmoN6GMApZeGenJQnB4U51DW8VP2t/MiQfYYCRj8tQc8OPWBg=="],
+    "@vercel/cli-auth": ["@vercel/cli-auth@0.4.11", "", { "dependencies": { "@napi-rs/keyring": "1.2.0", "@vercel/cli-config": "0.6.5", "async-listen": "3.0.0", "open": "8.4.0", "zod": "^4.6.6" }, "peerDependencies": { "koffi": "3.3.3" }, "optionalPeers": ["koffi"] }, "sha512-J8TLJQkB7g9a2mVV93ymrWDVGj+Cu2QWewDdO0BVpUCtHPOQT3pv8vYRrFihYTzLqQj40pu7J6T8xbxd1ErfXw=="],
 
-    "@vercel/cli-config": ["@vercel/cli-config@0.6.4", "", { "dependencies": { "xdg-app-paths": "5.1.0", "zod": "^4.6.6" } }, "sha512-uzzTXQs08K3hrLRXQyk1d2D/5vc8+X4huEpi+p1q4kOka815Cruj2cuaQYeRqTOoxGSU6Vyzl7qTgEWq160g/Q=="],
+    "@vercel/cli-config": ["@vercel/cli-config@0.6.5", "", { "dependencies": { "xdg-app-paths": "5.1.0", "zod": "^4.6.6" } }, "sha512-GS0Mln18EqcFyjwAJwIG7CE82KdPciv14o8Pp0n0PABBJUEpOrYhA7epVo2i6nIYM5kTnNmxga6gVQgNiXrUGQ=="],
 
-    "@vercel/cli-support": ["@vercel/cli-support@69.10.0", "", { "dependencies": { "@vercel/backends": "39.0.0", "@vercel/build-utils": "15.17.0", "@vercel/cli-auth": "0.4.10", "@vercel/cli-config": "0.6.4", "@vercel/container": "39.0.1", "@vercel/detect-agent": "2.0.2", "@vercel/elysia": "39.0.0", "@vercel/express": "39.0.0", "@vercel/fastify": "39.0.0", "@vercel/fun": "1.3.6", "@vercel/go": "42.0.1", "@vercel/h3": "39.0.0", "@vercel/hono": "39.0.0", "@vercel/hydrogen": "40.0.0", "@vercel/koa": "39.0.0", "@vercel/nestjs": "39.0.0", "@vercel/next": "43.0.1", "@vercel/node": "44.0.0", "@vercel/prepare-flags-definitions": "0.8.0", "@vercel/python": "45.0.0", "@vercel/python-analysis": "0.16.5", "@vercel/redwood": "41.0.0", "@vercel/remix-builder": "44.0.0", "@vercel/ruby": "41.0.0", "@vercel/rust": "40.0.0", "@vercel/static-build": "41.1.0", "chokidar": "4.0.0", "debug": "4.4.3", "esbuild": "0.27.0", "jose": "5.9.6", "jsonc-parser": "3.3.1", "luxon": "^3.4.0", "smol-toml": "1.5.2", "undici": "6.29.2", "uuid": "14.0.1", "zod": "4.6.7" }, "os": [ "!linux", "!win32", "!darwin", ] }, "sha512-aGtqkP/HwwyM1ObgZENRB62DR6oeLV38zjad/O1OkvwtZj2oOtY/+Yw07sc776QqMtcgE+7ALzSwasfLlKV59Q=="],
+    "@vercel/cli-support": ["@vercel/cli-support@69.11.1", "", { "dependencies": { "@vercel/backends": "39.0.0", "@vercel/build-utils": "15.17.0", "@vercel/cli-auth": "0.4.11", "@vercel/cli-config": "0.6.5", "@vercel/container": "39.1.0", "@vercel/detect-agent": "2.0.2", "@vercel/elysia": "39.0.0", "@vercel/express": "39.0.0", "@vercel/fastify": "39.0.0", "@vercel/fun": "1.3.6", "@vercel/go": "42.0.1", "@vercel/h3": "39.0.0", "@vercel/hono": "39.0.0", "@vercel/hydrogen": "40.0.0", "@vercel/koa": "39.0.0", "@vercel/nestjs": "39.0.0", "@vercel/next": "43.0.2", "@vercel/node": "44.0.0", "@vercel/prepare-flags-definitions": "0.8.0", "@vercel/python": "45.0.0", "@vercel/python-analysis": "0.16.5", "@vercel/redwood": "41.0.0", "@vercel/remix-builder": "44.0.0", "@vercel/ruby": "41.0.0", "@vercel/rust": "40.0.0", "@vercel/static-build": "41.1.0", "chokidar": "4.0.0", "debug": "4.4.3", "esbuild": "0.27.0", "jose": "5.9.6", "jsonc-parser": "3.3.1", "luxon": "^3.4.0", "smol-toml": "1.5.2", "undici": "6.29.2", "uuid": "14.0.1", "zod": "4.6.7" }, "os": [ "!linux", "!win32", "!darwin", ] }, "sha512-90+vowtWWqcd9MT7TGi7n70FDdW/eFqIS2rUcwSmEnCfLzazJVTQn+6lAaLeJn/8q5QHdB14I1Y58R1pK29p9Q=="],
 
-    "@vercel/container": ["@vercel/container@39.0.1", "", { "dependencies": { "smol-toml": "1.5.2", "tar": "7.5.11" }, "peerDependencies": { "@vercel/build-utils": "15.17.0" } }, "sha512-+711pnW7JqZaZRflpfv6AMXKChAXxXdP2+Akykp+ga3MEfnrI0WbXkrzDG7HzlRvqpIzqXEe2TR6Y4hcoHmtVA=="],
+    "@vercel/container": ["@vercel/container@39.1.0", "", { "dependencies": { "smol-toml": "1.5.2", "tar": "7.5.11" }, "peerDependencies": { "@vercel/build-utils": "15.17.0" } }, "sha512-cR3z3EEVA2IBybKJ9rPHF6vtMQd5sr170PhCiw8QsFfRNGv9GzX3pmrK9gMTbBtHVOOjWm9W67zxZJ/AL02HtA=="],
 
     "@vercel/detect-agent": ["@vercel/detect-agent@2.0.2", "", {}, "sha512-lVEvgx0uSxU/o3MYUR4TXNV2aAlGc3udQ7V8CY6jkAcQ22a2rYa+HEcjWy2ZEMECLEIKiGnG1dLW6SnEIHv1jQ=="],
 
@@ -454,7 +454,7 @@
 
     "@vercel/nestjs": ["@vercel/nestjs@39.0.0", "", { "dependencies": { "@vercel/node": "44.0.0", "@vercel/static-config": "3.4.9" }, "peerDependencies": { "@vercel/build-utils": "15.17.0" } }, "sha512-AoFp0VaWF1L0c7nOnVlrfdLz8pe+6aUe4ZHfe7CAIHcaIFnA/QcFgKyTikG2fNf1QvON0QPAhkKjugwHNdA0MA=="],
 
-    "@vercel/next": ["@vercel/next@43.0.1", "", { "dependencies": { "@vercel/container": "39.0.1", "@vercel/nft": "1.11.2" }, "peerDependencies": { "@vercel/build-utils": "15.17.0" } }, "sha512-cmBEfwip1nr15Ur9Ii2J1a+bH5zGYSXEUr4hNQCJ+FuHfQNWROCn17h9nSpcSGnDjiQl3F/U0v/gedQmt51vRA=="],
+    "@vercel/next": ["@vercel/next@43.0.2", "", { "dependencies": { "@vercel/container": "39.1.0", "@vercel/nft": "1.11.2" }, "peerDependencies": { "@vercel/build-utils": "15.17.0" } }, "sha512-mah/PeVqjQNHRF70Rj2k9KwVKt9j55Yej1YAIkEI8PiOl+VT2DaAMeiMjkYfYTjslbUlWTIyuNJRTc7ts+J2/Q=="],
 
     "@vercel/nft": ["@vercel/nft@1.11.2", "", { "dependencies": { "@mapbox/node-pre-gyp": "^2.0.0", "@rollup/pluginutils": "^5.1.3", "acorn": "^8.6.0", "acorn-import-attributes": "^1.9.5", "async-sema": "^3.1.1", "bindings": "^1.4.0", "estree-walker": "2.0.2", "glob": "^14.0.6", "graceful-fs": "^4.2.9", "node-gyp-build": "^4.2.2", "picomatch": "^4.0.4", "resolve-from": "^5.0.0" }, "bin": { "nft": "out/cli.js" } }, "sha512-joJ/I0qH6GN+aB+GH1Eq5ID2BEbp0PbBNjXmOz1EpaE3uYN7PwQ2Gou6hfw5zwRTYj6EcHzLlk78gkJY15lp2w=="],
 
@@ -478,21 +478,21 @@
 
     "@vercel/static-config": ["@vercel/static-config@3.4.9", "", { "dependencies": { "ajv": "8.6.3", "json-schema-to-ts": "1.6.4", "oxc-parser": "0.121.0", "ts-morph": "12.0.0" } }, "sha512-kxgEF2AbAVFC9lXX/Gq0KkCHVxJoXy9UpZIse+ymP5CpwPgTNNDm7J628DLtmxDoYuuMqb/sTp0rkapjrU319Q=="],
 
-    "@vercel/vc-native-darwin-arm64": ["@vercel/vc-native-darwin-arm64@69.10.0", "", { "os": "darwin", "cpu": "arm64" }, "sha512-ld79DQ2Tj22cZs942uKAvzrkjwQBp4JLxtWmDbe+DxvsuikBDakf5fuAZISDOcGColtp+w5Av9NbiYnXA9A/nQ=="],
+    "@vercel/vc-native-darwin-arm64": ["@vercel/vc-native-darwin-arm64@69.11.1", "", { "os": "darwin", "cpu": "arm64" }, "sha512-zeqBkaGLauyFDo6K2vcRmPMN4/e1TPhAIAOKSbrUkppWM/qLjb/PZjn8DFDAsDpIATN89S/MSEFdH0uhmou2rw=="],
 
-    "@vercel/vc-native-darwin-x64": ["@vercel/vc-native-darwin-x64@69.10.0", "", { "os": "darwin", "cpu": "x64" }, "sha512-FJET8eOcTz/xYFEMxImbEsligJMrRu8Y4gKDMRg/BZ+xawsl17iRTYTaL17ZiSoEVJ3aBxKQApAQjupqYnR2+g=="],
+    "@vercel/vc-native-darwin-x64": ["@vercel/vc-native-darwin-x64@69.11.1", "", { "os": "darwin", "cpu": "x64" }, "sha512-MeOhTpV3H4scEuWNjudVzkeNkFXbWcUlWvtN+BGzCR71a5bGMR8Q9/SkhO74lT6YzV8hIoX4lK2KdRij1Q1i6g=="],
 
-    "@vercel/vc-native-linux-arm64": ["@vercel/vc-native-linux-arm64@69.10.0", "", { "os": "linux", "cpu": "arm64", "libc": "glibc" }, "sha512-MEl15B5oSaW3jc0R8GR0/u2wnAbWrsoI/6P8rI9j3RlLW4ougzxvk1oD8tdx73BK5Ii/ME1M9dGe3sSAWa0DfA=="],
+    "@vercel/vc-native-linux-arm64": ["@vercel/vc-native-linux-arm64@69.11.1", "", { "os": "linux", "cpu": "arm64", "libc": "glibc" }, "sha512-Iv3NfOHcku8C3+W/N0RK3Ex3v5YuoKoYMRLLRQjKwmOcVaDQiCYbqTSRk1cdqp4HfpjnLaZUi80nwVhFU7gPlA=="],
 
-    "@vercel/vc-native-linux-arm64-musl": ["@vercel/vc-native-linux-arm64-musl@69.10.0", "", { "os": "linux", "cpu": "arm64", "libc": "musl" }, "sha512-oNg5AbIpPMqNTIXB3DFZ1Dpp6doLvGyG5pTg2jJ2e3ABUAQdguJuwBjpp6IvDgPt1cwXtEGp921OuHLxGrkHRA=="],
+    "@vercel/vc-native-linux-arm64-musl": ["@vercel/vc-native-linux-arm64-musl@69.11.1", "", { "os": "linux", "cpu": "arm64", "libc": "musl" }, "sha512-6QcS5CgzB89Jby9ATsZsUx5ajj6ndW16eHGASKi7FA39T82MZnIvUWi3jmiWdle4QeWHBuI15xuJlVWcY9YOmQ=="],
 
-    "@vercel/vc-native-linux-x64": ["@vercel/vc-native-linux-x64@69.10.0", "", { "os": "linux", "cpu": "x64", "libc": "glibc" }, "sha512-g1AJXR62oV2bGto2FSTbmG5i37fRkyakpjqyFRF1OKO2sVw1s1W4hqxLVrUjJHkwXp79t2loyhpiV/CzENy+tA=="],
+    "@vercel/vc-native-linux-x64": ["@vercel/vc-native-linux-x64@69.11.1", "", { "os": "linux", "cpu": "x64", "libc": "glibc" }, "sha512-mfJdf3c/9FQlJoJ++X4cmyoovCdRptVbYryh+PRa3oBg3f39JIZ94aCUzPpwtaaqTvSQSe+sbrIyk0NTgrRGHQ=="],
 
-    "@vercel/vc-native-linux-x64-musl": ["@vercel/vc-native-linux-x64-musl@69.10.0", "", { "os": "linux", "cpu": "x64", "libc": "musl" }, "sha512-jePYF9LV8i14NCTs1C8oPpl7PiVqRJ+8HCJUok29N4JDWTYi5l8sibTv+VEV+8yncuQ8argQqUzKFLeqvY0cvg=="],
+    "@vercel/vc-native-linux-x64-musl": ["@vercel/vc-native-linux-x64-musl@69.11.1", "", { "os": "linux", "cpu": "x64", "libc": "musl" }, "sha512-pYNmyB+sI/hjCy+JYvPOMQiOEvZqTgy+J1sE5bQhHdAntkKtLDxFm9kPIFAL49z0S6w4bgIpPUWfRAsJZc8emA=="],
 
-    "@vercel/vc-native-win32-arm64": ["@vercel/vc-native-win32-arm64@69.10.0", "", { "os": "win32", "cpu": "arm64" }, "sha512-9+99TcwHxZuMbICoFjmZLadjutyGyHfqRNUN1cgcR8aGJxdW1jozMok1LbeexVOAlc5pQ4dpQga/t2vfZ7DhVg=="],
+    "@vercel/vc-native-win32-arm64": ["@vercel/vc-native-win32-arm64@69.11.1", "", { "os": "win32", "cpu": "arm64" }, "sha512-wVPJB8pn217KAwbF04vKdsbEGWRBv+0tJvFFSYo3CKOufLt7wM8rnQ1Em3lJ/CmzTDtIvC+i5kZrnS6pS9MwmA=="],
 
-    "@vercel/vc-native-win32-x64": ["@vercel/vc-native-win32-x64@69.10.0", "", { "os": "win32", "cpu": "x64" }, "sha512-3+g5yeh/ubbiZ0q3/HOFpjHq4GBjzV49dKWrw+9frMWL/wRJa180iCNTQfrECzJ7pv4c1gI0G+QohC0tM8jFfA=="],
+    "@vercel/vc-native-win32-x64": ["@vercel/vc-native-win32-x64@69.11.1", "", { "os": "win32", "cpu": "x64" }, "sha512-kH52jsAWQUby/4iKuQi2xiF9TYwKf7PKi1WYeoU8ySl9UekFmueZP6rMpquJyF6PwTOP8+4CZ/NZxL5Gzt91iA=="],
 
     "@vitest/coverage-v8": ["@vitest/coverage-v8@5.1.2", "", { "dependencies": { "@bcoe/v8-coverage": "^1.0.2", "@vitest/istanbul-lib-coverage": "^2.1.1", "@vitest/istanbul-lib-report": "^2.1.1", "ast-v8-to-istanbul": "^1.0.8", "magicast": "^0.5.5", "obug": "^3.0.0", "std-env": "^4.3.0", "tinyrainbow": "^3.2.0" }, "peerDependencies": { "@vitest/browser": "5.1.2", "vitest": "5.1.2" }, "optionalPeers": ["@vitest/browser"] }, "sha512-VG0JLv0T4kr1fR6QAfe8PTou+Frc4t0u4j+oKgDH3djJpFawzBfGyX14/z56NXoCTNem3OEphzCJhc4DkE62xQ=="],
 
@@ -634,7 +634,7 @@
 
     "http-errors": ["http-errors@1.7.3", "", { "dependencies": { "depd": "~1.1.2", "inherits": "2.0.4", "setprototypeof": "1.1.1", "statuses": ">= 1.5.0 < 2", "toidentifier": "1.0.0" } }, "sha512-ZTTX0MWrsQ2ZAhA1cejAwDLycFsd7I7nVtnkT3Ol0aqodaKW+0CTZDQ1uBv5whptCnc8e8HeRRJxRs0kmm/Qfw=="],
 
-    "https-proxy-agent": ["https-proxy-agent@7.0.6", "", { "dependencies": { "agent-base": "^7.1.2", "debug": "4" } }, "sha512-vK9P5/iUfdl95AI+JVyUuIcVtd4ofvtrOr3HNtM2yxC9bnMbEdp3x01OhQNnjb8IJYi38VlTE3mBXwcfvywuSw=="],
+    "https-proxy-agent": ["https-proxy-agent@7.0.7", "", { "dependencies": { "agent-base": "^7.1.2", "debug": "4" } }, "sha512-4dSsCwudKOIIbrSiIobseg/r+lweE7/fM6i7pfyi3XfWfESIDDy2J2hPD8WkrYpQdMSUVXoneLItp6yU0+9pLQ=="],
 
     "human-signals": ["human-signals@1.1.1", "", {}, "sha512-SEQu7vl8KjNL2eoGBLF3+wAjpsNfA9XMlXAYj/3EdaNfAlxKthD1xjEQfGOUhllCGGJVNY34bRr6lPINhNjyZw=="],
 
@@ -674,7 +674,7 @@
 
     "json-schema-to-ts": ["json-schema-to-ts@1.6.4", "", { "dependencies": { "@types/json-schema": "^7.0.6", "ts-toolbelt": "^6.15.5" } }, "sha512-pR4yQ9DHz6itqswtHCm26mw45FSNfQ9rEQjosaZErhn5J3J2sIViQiz8rDaezjKAhFGpmsoczYVBgGHzFw/stA=="],
 
-    "json-schema-traverse": ["json-schema-traverse@1.0.0", "", {}, "sha512-NM8/P9n3XjXhIZn1lLhkFaACTOURQXjWhV4BA/RnOv8xvgqtqpAX9IO4mRQxSx1Rlo4tqzeqb0sOlruaOy3dug=="],
+    "json-schema-traverse": ["json-schema-traverse@1.1.0", "", {}, "sha512-//F+WGC8uFp9ueYWUKQhHohF6O7Gud7No1BI/o8OsZ/i/m3AshiQbfgyz3tsTrdpATdM9o8/ngzoK2OmGRGeWw=="],
 
     "jsonc-parser": ["jsonc-parser@3.3.1", "", {}, "sha512-HUgH65KyejrUFPvHFPbqOY0rsFip3Bo5wb4ngvdi1EpCYWUQDC5V+Y7mZws+DLkr4M//zQJoanu1SP+87Dv1oQ=="],
 
@@ -708,7 +708,7 @@
 
     "luxon": ["luxon@3.7.2", "", {}, "sha512-vtEhXh/gNjI9Yg1u4jX/0YVPMvxzHuGgCm6tC5kZyb08yjGWGnqAjGJvcXbqQR2P3MyMEFnRbpcdFS6PBcLqew=="],
 
-    "magic-string": ["magic-string@1.5.3", "", { "dependencies": { "@jridgewell/sourcemap-codec": "^1.6.0" } }, "sha512-0sEF9Kk18C0lziFk/Dkn8b3q4pCSNp19gNJeWY1FfjMFAjIgq/PgGCq9qzwoTRSVNRkR+lNG0lM7wnsncgmB1w=="],
+    "magic-string": ["magic-string@1.5.4", "", { "dependencies": { "@jridgewell/sourcemap-codec": "^1.6.0" } }, "sha512-h3hh94s2g376Fvz58EmyQopu6y+lwzlFt16iMSfhm8WY9NMCxbBszS/n6vrFU8HwZZOc+INayL+kqTi6wcOtPw=="],
 
     "magicast": ["magicast@0.5.5", "", { "dependencies": { "@babel/parser": "^7.29.7", "@babel/types": "^7.29.7", "source-map-js": "^1.2.1" } }, "sha512-UicdXN8zQ3JHlxVq+28afMXPr1z7WNY6+7EJnzTdQWkTAlMLF5fNCCKxJHBQwGaNGR11581EiQmQzx73+MvszA=="],
 
@@ -726,7 +726,7 @@
 
     "mimic-fn": ["mimic-fn@2.1.0", "", {}, "sha512-OqbOk5oEQeAZ8WXWydlu9HJjz9WVdEIvamMCcXmuqUYjTknH/sqsWvhQ3vgwKFRR1HpjvNBKQ37nbJgYzGqGcg=="],
 
-    "minimatch": ["minimatch@11.0.28", "", { "dependencies": { "@isaacs/nonrecursive-glob-match": "^1.1.13", "brace-expansion": "^5.1.6" } }, "sha512-jtXG/cRrI1RoEbBqbbMYLA/+rXk52vFbsbo5wW4+YnBnUwhQHbVT0/mPgdfwTlKq2m2MGRrWKELY/UomAaL0VQ=="],
+    "minimatch": ["minimatch@11.0.31", "", { "dependencies": { "@isaacs/nonrecursive-glob-match": "^1.1.14", "brace-expansion": "^5.1.6" } }, "sha512-0VVQGntbs5RFfnaw6ANgBB/l2Vxwxah4TK+yhXnTkpSpnQiBksd+msHqiZj3qhn3iTwZpFWTXZPfnOQCMTtcfA=="],
 
     "minipass": ["minipass@7.1.3", "", {}, "sha512-tEBHqDnIoM/1rXME1zgka9g6Q2lcoCkxHLuc7ODJ5BxbP5d4c2Z5cGgtXAku59200Cx7diuHTOYfSBD8n6mm8A=="],
 
@@ -896,7 +896,7 @@
 
     "uuid": ["uuid@14.0.1", "", { "bin": { "uuid": "dist-node/bin/uuid" } }, "sha512-6ZxzVpzDXDa3bJWaHilVayA+BH/1zmxCJoVgvmqJnid/gPoKHxUrS/aC/T6LGQtNHT+XHG9fXPJB4d+IrU30Ew=="],
 
-    "vercel": ["vercel@69.10.0", "", { "optionalDependencies": { "@vercel/cli-support": "69.10.0", "@vercel/vc-native-darwin-arm64": "69.10.0", "@vercel/vc-native-darwin-x64": "69.10.0", "@vercel/vc-native-linux-arm64": "69.10.0", "@vercel/vc-native-linux-arm64-musl": "69.10.0", "@vercel/vc-native-linux-x64": "69.10.0", "@vercel/vc-native-linux-x64-musl": "69.10.0", "@vercel/vc-native-win32-arm64": "69.10.0", "@vercel/vc-native-win32-x64": "69.10.0" }, "bin": { "vc": "dist/vc.js", "vercel": "dist/vc.js" } }, "sha512-9A8HJTjebi+OjMTWd/iZkFBO08zWGviRe2kPcxZymbFor8JeiEvklOgq1rTjaW/jddOBp1HoIWU1j6EplJLPLg=="],
+    "vercel": ["vercel@69.11.1", "", { "optionalDependencies": { "@vercel/cli-support": "69.11.1", "@vercel/vc-native-darwin-arm64": "69.11.1", "@vercel/vc-native-darwin-x64": "69.11.1", "@vercel/vc-native-linux-arm64": "69.11.1", "@vercel/vc-native-linux-arm64-musl": "69.11.1", "@vercel/vc-native-linux-x64": "69.11.1", "@vercel/vc-native-linux-x64-musl": "69.11.1", "@vercel/vc-native-win32-arm64": "69.11.1", "@vercel/vc-native-win32-x64": "69.11.1" }, "bin": { "vc": "dist/vc.js", "vercel": "dist/vc.js" } }, "sha512-qQuWs+ENDhSmqf8Om4GCkG/7po7/HhrhdbmIp+ndhNaUGZ6BIskXw9Ld5c/k+QArP5VKi8ncecdsxFAFtEXWgw=="],
 
     "vite": ["vite@8.4.6", "", { "dependencies": { "lightningcss": "^1.33.0", "picomatch": "^4.0.7", "postcss": "^8.5.35", "rolldown": "~1.6.0", "tinyglobby": "^0.2.17" }, "optionalDependencies": { "fsevents": "~2.3.3", "napi-windows-process-start-time": "^0.1.0" }, "peerDependencies": { "@types/node": "^20.19.0 || >=22.12.0", "@vitejs/devtools": "^0.7.1 || ^0.8.0 || ^0.9.0", "esbuild": "^0.27.0 || ^0.28.0", "jiti": ">=1.21.0", "less": "^4.0.0", "sass": "^1.70.0", "sass-embedded": "^1.70.0", "stylus": ">=0.54.8", "sugarss": "^5.0.0", "terser": "^5.16.0", "tsx": "^4.8.1", "yaml": "^2.4.2" }, "optionalPeers": ["@types/node", "@vitejs/devtools", "esbuild", "jiti", "less", "sass", "sass-embedded", "stylus", "sugarss", "terser", "tsx", "yaml"], "bin": { "vite": "bin/vite.js" } }, "sha512-b1z0zEJbkB03Zew5iB1JBhEDjfukt/W8pSMyfe+nkXt6H5Etws8QMNrupnu2+sbvy8zwHmW7He47DrYXSgpdAw=="],
 

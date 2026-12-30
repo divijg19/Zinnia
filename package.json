@@ -33,7 +33,7 @@
 		"@vitest/coverage-v8": "^5.1.2",
 		"jsdom": "^31.3.0",
 		"typescript": "^7.1.2",
-		"vercel": "^69.10.0",
+		"vercel": "^69.11.1",
 		"vitest": "^5.1.2"
 	},
 	"dependencies": {
